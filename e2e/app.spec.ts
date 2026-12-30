@@ -9,7 +9,7 @@ const bakery = async (page: Page) => {
   await page.getByRole('button', { name: /A bakery/ }).click();
 };
 const accessible = async (page: Page) => {
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)));
   const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa']).analyze();
   expect(violations.map((v) => [v.id, v.nodes.map((n) => n.html)])).toEqual([]);
 };
@@ -146,16 +146,213 @@ test('an unused sentence can be added to a field', async ({ page }) => {
 for (const [size, width] of [['laptop', 1280], ['phone', 375]] as const) {
   test(`every screen passes axe and fits on a ${size}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await page.goto('/');
+    await fits();
     await accessible(page);
     await page.getByRole('button', { name: /yoga/ }).click();
     await tab(page, 'Questions');
     await reply(page, /answer to “Can you share/, 'not sure');
     await page.getByRole('button', { name: /answer to “What should happen/ }).click();
-    for (const name of ['Questions', 'Review', 'Brief', 'Checklist']) {
+    await page.getByRole('button', { name: 'Make the link' }).click();
+    for (const name of ['Questions', 'Review', 'Brief', 'Checklist', 'Guess check']) {
       await tab(page, name);
+      if (name === 'Review') await page.getByRole('button', { name: '“No blog”' }).click();
+      if (name === 'Guess check') {
+        await page.getByLabel('Your draft').fill('We will build 9 pages and a blog in two weeks, with a contact form.');
+        await page.getByRole('button', { name: 'Check my draft' }).click();
+      }
       await accessible(page);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await fits();
     }
+    await tab(page, 'Questions');
+    const link = (await page.getByRole('link', { name: 'Open it' }).getAttribute('href'))!;
+    await page.getByRole('button', { name: 'All briefs' }).click();
+    await accessible(page);
+    await fits();
+    await page.goto(link);
+    await page.getByRole('textbox').first().fill('Fifteen');
+    await accessible(page);
+    await fits();
   });
 }
+
+const answerOnPhone = async (page: Page, answer: (phone: Page) => Promise<void>) => {
+  const link = (await page.getByRole('link', { name: 'Open it' }).getAttribute('href'))!;
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 375, height: 800 });
+  await phone.goto(link);
+  await answer(phone);
+  const href = (await phone.getByRole('link', { name: 'Send on WhatsApp' }).getAttribute('href'))!;
+  expect(href).toMatch(/^https:\/\/wa\.me\/\?text=/);
+  await phone.close();
+  return decodeURIComponent(href.split('text=')[1]!);
+};
+const addReply = async (page: Page, text: string) => {
+  await page.getByLabel('Paste the whole message').fill(text);
+  await page.getByRole('button', { name: 'Read their reply' }).click();
+};
+
+test('the whole demo: blurry site, taps on a phone, sharp site, then the draft', async ({ page }) => {
+  const problems: string[] = [];
+  page.context().on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  await bakery(page);
+  const h1 = page.getByRole('heading', { level: 1 });
+  await expect(h1).toContainText('2 of 13 decisions confirmed 3 unclear, 8 missing');
+  await expect(page.locator('.site .tab.solid')).toHaveCount(5);
+  await expect(page.locator('.site .tab.dashed')).toHaveText('Blog');
+  await expect(page.locator('.look.dashed')).toBeVisible();
+  await expect(page.locator('.words-part.blank')).toBeVisible();
+
+  await tab(page, 'Questions');
+  await page.getByRole('button', { name: 'Make the link' }).click();
+  await expect(page.getByRole('img', { name: /QR code/ })).toBeVisible();
+  const reply = await answerOnPhone(page, async (phone) => {
+    await phone.getByRole('radio', { name: 'Now' }).check();
+    await phone.getByRole('radio', { name: 'Big and bold' }).check();
+    await phone.getByLabel('Who will write the text?').fill('I will write it');
+    await phone.reload();
+    await expect(phone.getByText('3 of 8 answered')).toBeVisible();
+    expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  });
+
+  await addReply(page, `[14:02] Priya: ${reply}`);
+  await expect(page.getByText('BriefReady can’t prove who sent a reply')).toBeVisible();
+  await expect(h1).toContainText('2 of 13');
+  await page.getByRole('button', { name: 'Add these answers' }).click();
+  await expect(h1).toContainText('3 of 13 decisions confirmed 0 unclear, 8 missing, 2 picked by client');
+  await expect(page.locator('.site .tab.named.solid')).toHaveText('Blog');
+  await expect(page.locator('.look.solid .layout.bold')).toBeVisible();
+  await expect(page.locator('.words-part.solid')).toBeVisible();
+
+  await page.reload();
+  await expect(h1).toContainText('2 picked by client');
+  await addReply(page, reply);
+  await expect(page.getByText('You’ve already added this reply.')).toBeVisible();
+  await tab(page, 'Brief');
+  await expect(page.getByText('Picked by client', { exact: true })).toHaveCount(2);
+
+  await tab(page, 'Guess check');
+  await page.getByRole('button', { name: 'Try a sample draft' }).click();
+  await expect(page.locator('.draft .claim.none')).toHaveText([/fully responsive/, /we will write the text/, /two weeks/, /₹45,000/, /three months/, /free support/]);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '6 of 10 claims have no matching quote' })).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test('a label explains itself, and lights up the words behind it', async ({ page }) => {
+  await bakery(page);
+  await page.getByRole('button', { name: '“Maybe a blog later”' }).click();
+  await expect(page.getByText('“Maybe” shows the client hasn’t decided, so “blog” can’t be confirmed.')).toBeVisible();
+  await expect(page.locator('.words .trigger')).toHaveText('Maybe');
+});
+
+test('damaged links and replies say so, and change nothing', async ({ page }) => {
+  await page.goto('/#ask=1.nonsense');
+  await expect(page.getByRole('heading', { name: 'This link isn’t complete' })).toBeVisible();
+  await page.goto('/');
+  await bakery(page);
+  await tab(page, 'Questions');
+  await page.getByRole('button', { name: 'Make the link' }).click();
+  const reply = await answerOnPhone(page, (phone) => phone.getByRole('radio', { name: 'Later' }).check());
+  await addReply(page, reply.slice(0, -2));
+  await expect(page.getByText('Part of the reply code is missing or changed')).toBeVisible();
+  await addReply(page, 'Sounds good, thanks!');
+  await expect(page.getByText('There’s no reply code in this text')).toBeVisible();
+
+  // The same reply in another brief points back to the right one.
+  await page.getByRole('button', { name: 'All briefs' }).click();
+  await page.getByRole('button', { name: /One short line/ }).click();
+  await tab(page, 'Questions');
+  await page.getByRole('button', { name: 'Make the link' }).click();
+  await addReply(page, reply);
+  await expect(page.getByText('This reply belongs to another brief')).toBeVisible();
+  await page.getByRole('button', { name: 'Open it', exact: true }).click();
+  await addReply(page, reply);
+  await page.getByRole('button', { name: 'Add these answers' }).click();
+  await tab(page, 'Brief');
+  await expect(page.getByText('not in this project for now')).toBeVisible();
+});
+
+test('history keeps every brief, and never overwrites one', async ({ page }) => {
+  await bakery(page);
+  await page.getByRole('button', { name: 'All briefs' }).click();
+  await page.getByRole('button', { name: /yoga/ }).click();
+  await page.getByRole('button', { name: 'Edit message' }).click();
+  await page.getByLabel('Your client’s message').fill('Build a shop website.');
+  await page.getByRole('button', { name: 'Make this a separate brief' }).click();
+  await page.getByRole('button', { name: 'All briefs' }).click();
+  const rows = page.locator('.history li');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Build a shop website.');
+  await expect(rows.nth(1)).toContainText('yoga studio');
+  await expect(rows.nth(2)).toContainText('2 confirmed, 3 unclear, 8 missing');
+
+  await rows.nth(2).getByRole('button', { name: /Rename/ }).click();
+  await page.getByLabel('Name of this brief').fill('Priya’s bakery');
+  await page.keyboard.press('Enter');
+  await page.reload();
+  await page.getByRole('button', { name: 'Duplicate Priya’s bakery' }).click();
+  await expect(rows).toHaveCount(4);
+  await page.getByRole('button', { name: 'Delete Priya’s bakery', exact: true }).click();
+  await page.getByRole('button', { name: 'Keep it' }).click();
+  await expect(rows).toHaveCount(4);
+  await page.getByRole('button', { name: 'Delete Priya’s bakery', exact: true }).click();
+  await page.getByRole('button', { name: 'Delete it' }).click();
+  await expect(rows).toHaveCount(3);
+  await page.getByRole('button', { name: /^Priya’s bakery \(copy\)/ }).click();
+  await expect(page.locator('.words')).toContainText('5-page website');
+  await page.getByRole('button', { name: 'Clear everything' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Clear everything' }).click();
+  await expect(rows).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+});
+
+test('work from the first release opens, and full storage is reported', async ({ page }) => {
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('once')) return;
+    sessionStorage.setItem('once', '1');
+    localStorage.setItem('briefready.session.v1', JSON.stringify({ draft: 'We need a blog.', message: 'We need a blog.', edits: { budget: 'Agreed' }, ticked: [], tab: 'review' }));
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('1 filled in by you');
+  expect(await page.evaluate(() => localStorage.getItem('briefready.session.v1'))).toBeNull();
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('1 filled in by you');
+  await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  await tab(page, 'Brief');
+  await expect(page.getByText('couldn’t save your work')).toBeVisible();
+});
+
+test('without built-in AI the option is off and explained', async ({ page }) => {
+  await page.addInitScript(() => { Reflect.deleteProperty(window, 'LanguageModel'); });
+  await bakery(page);
+  await expect(page.getByLabel('Use AI to suggest things the rules missed')).toBeDisabled();
+  await expect(page.getByText('This browser has no built-in AI model')).toBeVisible();
+});
+
+test('AI only suggests exact quotes, and they count as the user’s edit', async ({ page }) => {
+  await page.addInitScript(() => {
+    const reply = JSON.stringify([{ quote: 'Our gran drew the logo', decision: 'branding' }, { quote: 'They want a shop', decision: 'features' }]);
+    Object.defineProperty(window, 'LanguageModel', { configurable: true, value: {
+      availability: async () => 'available',
+      create: async () => ({ prompt: async () => reply, destroy: () => {} }),
+    } });
+  });
+  await page.goto('/');
+  await page.getByLabel('Your client’s message').fill('We need a blog. Our gran drew the logo in 1962.');
+  await page.getByRole('button', { name: 'Read the message' }).click();
+  const box = page.getByLabel('Use AI to suggest things the rules missed');
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await page.getByRole('button', { name: 'Look through unused sentences' }).click();
+  await expect(page.getByText('Suggested by AI, for Branding')).toBeVisible();
+  await expect(page.getByText('They want a shop')).toHaveCount(0);
+  const h1 = page.getByRole('heading', { level: 1 });
+  await expect(h1).toContainText('1 of 13 decisions confirmed 0 unclear, 12 missing');
+  await page.getByRole('button', { name: 'Add to Branding' }).click();
+  await expect(h1).toContainText('1 of 13 decisions confirmed 0 unclear, 11 missing, 1 filled in by you');
+  await page.reload();
+  await expect(box).toBeChecked();
+});

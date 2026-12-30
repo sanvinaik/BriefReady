@@ -15,6 +15,8 @@ const csp = [
 ].join('; ');
 
 export default defineConfig({
+  // Relative paths, so the build also works in a subfolder such as GitHub Pages.
+  base: './',
   plugins: [
     react(),
     {

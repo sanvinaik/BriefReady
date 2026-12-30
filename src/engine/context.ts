@@ -1,5 +1,5 @@
 import { clauses, sentences, type Span } from './split';
-import type { ReasonCode } from './types';
+import type { ReasonCode, RuleId } from './types';
 
 const DOUBT = new RegExp(
   [
@@ -37,10 +37,12 @@ const ASKS =
 const FILLER = /^(?:\s|[-*•:.]|\d+[.)]|\b(?:a|an|the|and|or|also|plus|then|our|some|online|simple|new|features?)\b)*$/i;
 const REQUEST = /\b(?:can|could|would|will) you (?:please |also |maybe )?(?:build|make|create|design|develop|do|add|include|set up|put)\b/i;
 
-export type Context =
+/** `trigger` is where the deciding words sit in the text. */
+export type Context = { rule: RuleId; trigger?: Span } & (
   | { kind: 'wanted' }
   | { kind: 'refused' }
-  | { kind: 'doubt'; reason: ReasonCode };
+  | { kind: 'doubt'; reason: ReasonCode }
+);
 
 export type Sentence = Span & { parts: Span[] };
 
@@ -64,69 +66,91 @@ export type ContextOptions = {
   /** The phrase is itself a plain "no", so "No, we don't" only repeats it. */
   saysNo?: boolean;
   /** The next sentence, when it says nothing of its own: "Actually, scrap that." */
-  followedBy?: string;
+  followedBy?: Span;
 };
 
-/** Reads the words around a phrase. Anything we can't settle comes back as doubt. */
+/** Reads the words around a phrase. Anything we can't settle comes back as doubt, with the words that caused it. */
 export function readContext(text: string, sentence: Sentence, at: Span, opts: ContextOptions = {}): Context {
   const { parts } = sentence;
   const first = parts.findIndex((p) => p.end > at.start);
   let last = first;
   while (last + 1 < parts.length && parts[last + 1]!.start < at.end) last++;
-  if (first < 0) return { kind: 'doubt', reason: 'undecided' };
+  if (first < 0) return { kind: 'doubt', reason: 'undecided', rule: 'unreadable' };
 
   const say = (p: Span) => text.slice(p.start, p.end);
-  const has = (p: Span) => DOUBT.test(say(p));
+  /** Where a pattern matches inside a span, as a position in the whole text. */
+  const find = (pattern: RegExp, p: Span): Span | undefined => {
+    const i = say(p).search(pattern);
+    if (i < 0) return undefined;
+    const m = say(p).slice(i).match(new RegExp(pattern.source, pattern.flags.replace('g', '')));
+    // A pattern with lookbehind can only match again in place, so fall back to one character.
+    const found = m && m.index === 0 ? m[0] : say(p).charAt(i);
+    const lead = found.length - found.trimStart().length;
+    return { start: p.start + i + lead, end: p.start + i + Math.max(lead + 1, found.trimEnd().length) };
+  };
   const here = parts.slice(first, last + 1);
-  let doubt = here.some(has);
+  let doubt: Span | undefined;
+  for (const p of here) doubt ??= find(DOUBT, p);
 
   // "Maybe a blog, a gallery": the maybe carries on until the client commits to something.
   for (let i = first - 1, blocked = COMMIT.test(here.map(say).join(' ')); i >= 0 && !blocked && !doubt; i--) {
-    doubt = has(parts[i]!);
+    doubt = find(DOUBT, parts[i]!);
     blocked = COMMIT.test(say(parts[i]!));
   }
   // "A blog would work, but let's see": trailing doubt with no detail of its own points back.
   for (let i = last + 1; i < parts.length && !doubt; i++) {
     const part = parts[i]!;
     if (opts.hasOwnDetail?.(part)) break;
-    doubt = has(part) || (!opts.saysNo && TAIL_NO.test(say(part)));
+    doubt = find(DOUBT, part) ?? (!opts.saysNo && TAIL_NO.test(say(part)) ? part : undefined);
   }
-  if (opts.followedBy && TAKES_BACK.test(opts.followedBy)) return { kind: 'doubt', reason: 'changed' };
-  if (doubt) return { kind: 'doubt', reason: 'undecided' };
+  const next = opts.followedBy;
+  if (next && TAKES_BACK.test(say(next))) return { kind: 'doubt', reason: 'changed', rule: 'taken-back', trigger: next };
+  if (doubt) return { kind: 'doubt', reason: 'undecided', rule: 'doubt', trigger: doubt };
 
-  const whole = text.slice(sentence.start, sentence.end);
-  if (/\?["')\s]*$/.test(whole) && !REQUEST.test(whole)) return { kind: 'doubt', reason: 'question' };
+  const whole = say(sentence);
+  if (/\?["')\s]*$/.test(whole) && !REQUEST.test(whole)) {
+    return { kind: 'doubt', reason: 'question', rule: 'question', trigger: find(/\?["')\s]*$/, sentence) };
+  }
 
-  const before = text.slice(parts[first]!.start, at.start);
-  const after = text.slice(at.end, Math.max(at.end, parts[last]!.end));
-  if (HEARSAY.test(before)) return { kind: 'doubt', reason: 'elsewhere' };
+  const before: Span = { start: parts[first]!.start, end: at.start };
+  const after: Span = { start: at.end, end: Math.max(at.end, parts[last]!.end) };
+  const hearsay = find(HEARSAY, before);
+  if (hearsay) return { kind: 'doubt', reason: 'elsewhere', rule: 'hearsay', trigger: hearsay };
   // "We run a studio and need a blog" is a request; "our old site had a blog" isn't.
-  const possession = before.match(ELSEWHERE);
-  if (!opts.ownsPossession && possession && !COMMIT.test(before.slice(possession.index! + possession[0].length))) return { kind: 'doubt', reason: 'elsewhere' };
+  const possession = find(ELSEWHERE, before);
+  if (!opts.ownsPossession && possession && !COMMIT.test(text.slice(possession.end, at.start))) {
+    return { kind: 'doubt', reason: 'elsewhere', rule: 'elsewhere', trigger: possession };
+  }
 
-  if (!opts.ownsNegation && !DOUBLE_NO.test(before)) {
-    if (STRONG_AFTER.test(after)) return { kind: 'refused' };
-    const strong = [...before.matchAll(STRONG_NO)];
-    const covered = (i: number) => strong.some((s) => i >= s.index && i < s.index + s[0].length);
-    const loose = [...before.matchAll(ANY_NO)].filter((m) => !covered(m.index));
+  if (!opts.ownsNegation && !DOUBLE_NO.test(say(before))) {
+    const rejected = find(STRONG_AFTER, after);
+    if (rejected) return { kind: 'refused', rule: 'refused', trigger: rejected };
+    const all = (pattern: RegExp, p: Span) =>
+      [...say(p).matchAll(pattern)].map((m) => ({ start: p.start + m.index, end: p.start + m.index + m[0].length }));
+    const strong = all(STRONG_NO, before);
+    const loose = all(ANY_NO, before).filter((m) => !strong.some((s) => m.start >= s.start && m.start < s.end));
     // Two negatives, or one we don't recognise as a refusal, is for the client to explain.
-    if (strong.length > 1 || loose.length > 0) return { kind: 'doubt', reason: 'weak-refusal' };
-    if (after.search(ANY_NO) >= 0) return { kind: 'doubt', reason: 'weak-refusal' };
-    if (strong.length === 1) {
-      const between = before.slice(strong[0]!.index + strong[0]![0].length);
-      return COMMIT.test(between) ? { kind: 'doubt', reason: 'weak-refusal' } : { kind: 'refused' };
+    const mixed = loose[0] ?? (strong.length > 1 ? strong[1] : undefined) ?? all(ANY_NO, after)[0];
+    if (mixed) return { kind: 'doubt', reason: 'weak-refusal', rule: 'mixed-refusal', trigger: mixed };
+    if (strong[0]) {
+      return COMMIT.test(text.slice(strong[0].end, at.start))
+        ? { kind: 'doubt', reason: 'weak-refusal', rule: 'mixed-refusal', trigger: strong[0] }
+        : { kind: 'refused', rule: 'refused', trigger: strong[0] };
     }
   }
   if (opts.mustBeAsked) {
-    const elsewhere = (p: Span, i: number) => i <= last || !opts.hasOwnDetail?.(p);
-    const asked = parts.some((p, i) => elsewhere(p, i) && ASKS.test(say(p)));
-    const inList = (from: number, to: number) => {
+    const candidates = parts.filter((p, i) => i <= last || !opts.hasOwnDetail?.(p));
+    let asked: Span | undefined;
+    // Nearest first, so the explanation points at the word that belongs to this detail.
+    for (const p of [...candidates.filter((c) => c.start <= at.start).reverse(), ...candidates.filter((c) => c.start > at.start)]) asked ??= find(ASKS, p);
+    if (asked) return { kind: 'wanted', rule: 'asked', trigger: asked };
+    const inList = (span: Span) => {
       let rest = '';
-      for (let i = from; i < to; i++) rest += opts.others?.some((o) => i >= o.start && i < o.end) ? ' ' : text[i];
+      for (let i = span.start; i < span.end; i++) rest += opts.others?.some((o) => i >= o.start && i < o.end) ? ' ' : text[i];
       return FILLER.test(rest);
     };
-    const bare = inList(parts[first]!.start, at.start) && inList(at.end, Math.max(at.end, parts[last]!.end));
-    if (!asked && !bare) return { kind: 'doubt', reason: 'unread' };
+    if (!inList(before) || !inList(after)) return { kind: 'doubt', reason: 'unread', rule: 'not-asked' };
+    return { kind: 'wanted', rule: 'listed' };
   }
-  return { kind: 'wanted' };
+  return { kind: 'wanted', rule: 'exact' };
 }

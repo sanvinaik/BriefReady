@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { filledIn, type Edits } from '../engine/outputs';
-import type { Analysis, Finding } from '../engine/types';
+import type { Analysis, Evidence, Finding } from '../engine/types';
 import { Caret } from './Paste';
 
 type Props = { analysis: Analysis; edits: Edits; active: string | null; onPick: (id: string) => void };
@@ -12,7 +12,23 @@ export function Letter({ analysis, edits, active, onPick }: Props) {
   // Outer phrases first, so a phrase inside another can be drawn inside it.
   const sorted = [...analysis.findings].sort((a, b) => a.evidence.start - b.evidence.start || b.evidence.end - a.evidence.end);
   let order = 0;
-  const settled = new Set(analysis.decisions.filter((d) => d.label === 'confirmed' || filledIn(edits, d.id)).flatMap((d) => d.replaced.map((f) => f.id)));
+  const settled = new Set(analysis.decisions.filter((d) => d.label === 'confirmed' || d.label === 'picked' || d.picks.length > 0 || filledIn(edits, d.id)).flatMap((d) => d.replaced.map((f) => f.id)));
+
+  // The words that decided the selected label, wherever they sit.
+  const why = analysis.findings.find((f) => f.id === active)?.why;
+  const triggers = [why?.trigger].filter((e): e is Evidence => e?.sourceId === 'message');
+  const plain = (from: number, to: number): ReactNode[] => {
+    const out: ReactNode[] = [];
+    let at = from;
+    for (const t of triggers) {
+      const [start, end] = [Math.max(t.start, at), Math.min(t.end, to)];
+      if (end <= start) continue;
+      out.push(text.slice(at, start), <mark key={`why-${start}`} className="trigger">{text.slice(start, end)}</mark>);
+      at = end;
+    }
+    out.push(text.slice(at, to));
+    return out;
+  };
 
   // React writes every slice as text, so pasted HTML is shown and never run.
   const draw = (from: number, to: number, inside: Finding[]): ReactNode[] => {
@@ -24,7 +40,7 @@ export function Letter({ analysis, edits, active, onPick }: Props) {
       const start = Math.max(f.evidence.start, at);
       const end = Math.min(f.evidence.end, to);
       if (end <= start) { rest = others; continue; }
-      out.push(text.slice(at, start));
+      out.push(...plain(at, start));
       const style = { '--i': order++ } as CSSProperties;
       out.push(
         <span
@@ -40,11 +56,11 @@ export function Letter({ analysis, edits, active, onPick }: Props) {
       at = end;
       rest = others.filter((o) => o.evidence.end > end);
     }
-    out.push(text.slice(at, to));
+    out.push(...plain(at, to));
     return out;
   };
 
-  const missing = analysis.decisions.filter((d) => d.label === 'missing' && d.findings.length + d.replaced.length === 0 && !filledIn(edits, d.id));
+  const missing = analysis.decisions.filter((d) => d.label === 'missing' && d.findings.length + d.replaced.length + d.picks.length === 0 && !filledIn(edits, d.id));
 
   return (
     <article className="sheet letter">

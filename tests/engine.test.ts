@@ -12,8 +12,8 @@ const quotes = (text: string, id: DecisionId) => state(text, id).findings.map((f
 
 describe('the bakery message from the plan', () => {
   const a = analyse(SAMPLES[0]!.text);
-  it('gives 3 confirmed, 2 unclear, 8 missing', () => {
-    expect(count(a, {})).toEqual({ confirmed: 3, unclear: 2, missing: 8, edited: 0 });
+  it('gives 2 confirmed, 3 unclear, 8 missing', () => {
+    expect(count(a, {})).toEqual({ confirmed: 2, unclear: 3, missing: 8, edited: 0, picked: 0 });
   });
   it('quotes the client exactly', () => {
     expect(a.findings.map((f) => [f.label, f.evidence.quote])).toEqual([
@@ -24,8 +24,8 @@ describe('the bakery message from the plan', () => {
       ['confirmed', 'by 15 January'],
     ]);
   });
-  it('asks about features, budget and branding first', () => {
-    expect(questions(a, {}).slice(0, 3).map((q) => q.kind === 'decision' && q.decision)).toEqual(['features', 'budget', 'branding']);
+  it('asks about content, budget, features and branding first', () => {
+    expect(questions(a, {}).slice(0, 4).map((q) => q.kind === 'decision' && q.decision)).toEqual(['content', 'budget', 'features', 'branding']);
   });
   it('keeps the blog off the checklist', () => {
     expect(checklist(a).map((f) => f.evidence.quote)).toEqual(['5-page website', 'Priya will send the photos', 'by 15 January']);
@@ -35,14 +35,14 @@ describe('the bakery message from the plan', () => {
 describe('samples', () => {
   it('reads one short line without inventing anything', () => {
     const a = analyse(SAMPLES[1]!.text);
-    expect(count(a, {})).toEqual({ confirmed: 0, unclear: 2, missing: 11, edited: 0 });
+    expect(count(a, {})).toEqual({ confirmed: 0, unclear: 2, missing: 11, edited: 0, picked: 0 });
     expect(checklist(a).map((f) => f.evidence.quote)).toEqual(['website']);
   });
   it('reads the yoga studio', () => {
     const a = analyse(SAMPLES[2]!.text);
     const by = Object.fromEntries(a.decisions.map((d) => [d.id, d.label]));
     expect(by).toMatchObject({
-      scope: 'confirmed', features: 'confirmed', content: 'confirmed', deadline: 'confirmed',
+      scope: 'confirmed', features: 'confirmed', content: 'unclear', deadline: 'confirmed',
       budget: 'confirmed', hosting: 'confirmed', devices: 'confirmed', branding: 'missing',
     });
     expect(ruledOut(a).map((f) => f.topic)).toEqual(['a blog']);
@@ -104,6 +104,27 @@ describe('other decisions', () => {
   it('shows the doubt with the detail', () => expect(quotes('We need a site. Maybe a blog later.', 'features')).toEqual(['Maybe a blog later']));
 });
 
+it('reads a budget in lakhs whole', () => {
+  expect(analyse('Our budget is 1.5 lakh rupees.').findings.map((f) => f.evidence.quote)).toEqual(['1.5 lakh']);
+});
+
+describe('content is text and photos', () => {
+  it.each([
+    ['Priya will send the photos', 'unclear', 'text'], ['Meera will write the text', 'unclear', 'photos'],
+    ['We will send all the content', 'confirmed', undefined], ['We will send the text and photos', 'confirmed', undefined],
+    ['Priya will send the photos. I will write the text.', 'confirmed', undefined], ['We have the photos ready', 'unclear', 'text'],
+  ])('%s: %s', (t, l, open) => {
+    expect(state(t, 'content')).toMatchObject({ label: l });
+    expect(state(t, 'content').open).toBe(open);
+  });
+  it('asks only about the missing half, and keeps the clear phrase', () => {
+    const a = analyse('Priya will send the photos');
+    expect(questions(a, {}).find((q) => q.kind === 'decision' && q.decision === 'content')).toMatchObject({ text: 'Who will write the text?', about: 'the text' });
+    expect(checklist(a).map((f) => f.evidence.quote)).toEqual(['Priya will send the photos']);
+    expect(a.findings[0]!.label).toBe('confirmed');
+  });
+});
+
 describe('odd input', () => {
   it('handles empty text', () => expect(count(analyse(''), {}).missing).toBe(13));
   it.each([
@@ -128,7 +149,7 @@ describe('odd input', () => {
 it('keeps your edits apart from the client’s words', () => {
   const a = analyse(SAMPLES[0]!.text);
   const edits = { hosting: 'Client already owns the domain' };
-  expect(count(a, edits)).toEqual({ confirmed: 3, unclear: 2, missing: 7, edited: 1 });
+  expect(count(a, edits)).toEqual({ confirmed: 2, unclear: 3, missing: 7, edited: 1, picked: 0 });
   expect(brief(a, edits).find((l) => l.id === 'hosting')).toMatchObject({ from: 'you' });
   expect(checklist(a)).toHaveLength(3);
   expect(questions(a, edits).some((q) => q.kind === 'decision' && q.decision === 'hosting')).toBe(false);

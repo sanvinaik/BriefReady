@@ -3,17 +3,24 @@ import { compose, FORMATS, type Format } from '../engine/messages';
 import { explain, openQuestions, questions, type Asked } from '../engine/outputs';
 import { readAnswer } from '../engine/analyse';
 import type { Analysis } from '../engine/types';
+import { choiceName } from '../engine/picks';
 import type { Action, Session } from '../session';
+import { tapQuestions } from '../share';
 import { CopyButton } from './CopyButton';
+import { PasteReply, ShareLink } from './Share';
 
-type Props = { analysis: Analysis; session: Session; dispatch: Dispatch<Action> };
+type Props = {
+  analysis: Analysis; briefId: string; session: Session; dispatch: Dispatch<Action>;
+  others: () => { id: string; title: string; session: Session }[]; onOpen: (id: string) => void;
+};
 
 const FORMAT_NAMES: Record<Format, string> = { email: 'Email', chat: 'Chat', list: 'Plain list' };
 
-export function Questions({ analysis, session, dispatch }: Props) {
+export function Questions({ analysis, briefId, session, dispatch, others, onOpen }: Props) {
   const { edits, notes, format, rewording } = session;
   const [said, setSaid] = useState('');
   const list = questions(analysis, edits, notes);
+  const taps = tapQuestions(analysis, edits, notes);
   const waiting = openQuestions(analysis, edits, notes).length - list.length;
   const base = compose(list.map((q) => q.text), format);
   const mine = rewording[format];
@@ -32,13 +39,23 @@ export function Questions({ analysis, session, dispatch }: Props) {
     setSaid(settled ? 'Added to the brief, in the client’s words.' : 'That doesn’t settle it yet, so the question stays open.');
   };
 
+  const reply = (
+    <>
+      <h2 className="section-title">When they reply</h2>
+      <PasteReply session={session} questions={taps} others={others} onOpen={onOpen} dispatch={dispatch} onSaid={setSaid} />
+    </>
+  );
+
   return (
     <>
       <p className="outcome" role="status">{said}</p>
       {list.length === 0 ? (
-        <div className="notice"><h2>No questions left</h2><p>All 13 decisions are confirmed or filled in. Your brief is ready to copy.</p></div>
+        <div className="notice"><h2>No questions left</h2><p>All 13 decisions are settled. Your brief is ready to copy.</p></div>
       ) : (
         <>
+          <ShareLink briefId={briefId} session={session} questions={taps} dispatch={dispatch} />
+          {session.sent.length > 0 && reply}
+          <h2 className="section-title">Or send it as a message</h2>
           <fieldset className="formats">
             <legend>Copy as</legend>
             {FORMATS.map((f) => (
@@ -58,8 +75,8 @@ export function Questions({ analysis, session, dispatch }: Props) {
             <p>You send it yourself.</p>
           </div>
 
-          <h2 className="section-title">When they reply</h2>
-          <p className="lede">Paste each answer under its question. It has to pass the same checks as the message.</p>
+          <h2 className="section-title">Or add answers one by one</h2>
+          <p className="lede">Each one has to pass the same checks as the message.</p>
           <ol className="asks">
             {list.map((q) => <Ask key={q.kind === 'extra' ? q.id : q.decision} q={q} onAnswer={(t) => answer(q, t)} />)}
           </ol>
@@ -69,10 +86,17 @@ export function Questions({ analysis, session, dispatch }: Props) {
         </>
       )}
 
-      {analysis.answers.length > 0 && (
+      {session.sent.length > 0 && list.length === 0 && reply}
+      {analysis.answers.length + analysis.picks.length > 0 && (
         <section className="answered" aria-labelledby="answered">
           <h2 id="answered" className="section-title">Answers so far</h2>
           <ul>
+            {analysis.picks.map((p) => (
+              <li key={`p${p.id}`}>
+                <div><p>{p.question}</p><p><strong>{choiceName(p.choice)}</strong></p><small>Picked by client</small></div>
+                <button className="quiet" aria-label={`Remove the pick “${choiceName(p.choice)}” for “${p.question}”`} onClick={() => { dispatch({ type: 'unpick', id: p.id }); setSaid('Pick removed.'); }}>Remove</button>
+              </li>
+            ))}
             {analysis.answers.map((a) => {
               const d = analysis.decisions.find((x) => x.id === a.decision)!;
               const own = d.findings.filter((f) => f.evidence.sourceId === `answer-${a.id}`);

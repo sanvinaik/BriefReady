@@ -122,7 +122,7 @@ describe('follow-up questions', () => {
   it('wait until the client has decided', () => {
     expect(ids('Maybe an online shop')).toEqual([]);
     expect(ids('No blog')).toEqual([]);
-    expect(questions(analyse('Maybe an online shop'), {})[1]!.text).toBe('You mentioned an online shop. Should that be part of this project?');
+    expect(questions(analyse('Maybe an online shop'), {})[4]!.text).toBe('You mentioned an online shop. Should that be part of this project?');
   });
   it('come after the essentials and stay within eight', () => {
     const qs = questions(analyse('We need an online shop and bookings'), {});

@@ -25,6 +25,10 @@ const SEVERAL = /\b(?:and|&)\b|,|\btranslat/i;
 export function followUps(a: Analysis): FollowUp[] {
   const wanted = a.decisions.flatMap((d) => d.findings).filter((f) => f.label === 'confirmed' && !f.ruledOut);
   const lists = new Map<string, string>();
+  for (const p of a.picks) {
+    const key = p.choice === 'now' && p.about ? BY_TOPIC[p.about] : undefined;
+    if (key) lists.set(key, p.about!);
+  }
   for (const f of wanted) {
     const key = f.decision === 'languages' ? (SEVERAL.test(f.evidence.quote) ? 'languages' : undefined) : BY_TOPIC[f.topic];
     if (key && !lists.has(key)) lists.set(key, key === 'languages' ? `“${f.evidence.quote}”` : f.topic);

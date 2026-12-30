@@ -15,31 +15,31 @@ export type Detector = {
   value?: (match: string) => string;
 } & Pick<ContextOptions, 'ownsPossession' | 'ownsNegation'>;
 
-const rx = (s: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${s})(?![\\p{L}\\p{N}_])`, 'giu');
+export const rx = (s: string) => new RegExp(`(?<![\\p{L}\\p{N}_])(?:${s})(?![\\p{L}\\p{N}_])`, 'giu');
 
-const NUM: Record<string, number> = {
+export const NUM: Record<string, number> = {
   one: 1, single: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12,
 };
-const N = `\\d{1,3}|${Object.keys(NUM).join('|')}`;
-const MONTH =
+export const N = `\\d{1,3}|${Object.keys(NUM).join('|')}`;
+export const MONTH =
   'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 const YEAR = '(?:,? 20\\d\\d)?';
 const DAY = '\\d{1,2}(?:st|nd|rd|th)?';
-const DATE = `(?:the )?${DAY}(?: of)? (?:${MONTH})${YEAR}|(?:${MONTH}) ${DAY}${YEAR}|20\\d\\d-\\d\\d-\\d\\d|\\d{1,2}[/.]\\d{1,2}[/.](?:20)?\\d\\d`;
+export const DATE = `(?:the )?${DAY}(?: of)? (?:${MONTH})${YEAR}|(?:${MONTH}) ${DAY}${YEAR}|20\\d\\d-\\d\\d-\\d\\d|\\d{1,2}[/.]\\d{1,2}[/.](?:20)?\\d\\d`;
 const DUE = 'by|before|no later than|until|due(?: on| by)?|deadline(?: is|:)?(?: on)?|(?:go(?:es)? |going )?live (?:on|by)|launch(?:es|ing)? (?:on|by)|ready (?:on|by|for)|needed (?:on|by)';
-const MONEY = '(?:₹|rs\\.?|inr|us\\$|\\$|£|€|usd|eur|gbp) ?\\d[\\d,]*(?:\\.\\d+)?(?: ?(?:k|lakhs?|thousand))?|\\d[\\d,]*(?:\\.\\d+)?(?: ?k)? ?(?:rupees|dollars|pounds|euros|lakhs?|usd|inr|eur|gbp)';
-const PAGE = 'home(?: ?page)?|about(?: us)?|contact(?: us)?|services|products|menu|gallery|portfolio|blog|faqs?|team|pricing|testimonials|news|events';
-const STUFF = 'photos?|photographs|pictures|images|text|copy|content|words|wording|videos?|descriptions';
-const LANGUAGE = 'english|hindi|marathi|gujarati|tamil|telugu|kannada|bengali|punjabi|urdu|malayalam|french|german|spanish|italian|portuguese|dutch|arabic|chinese|mandarin|japanese|korean|russian|polish|welsh';
-const SERVICE = 'instagram|facebook|whatsapp|youtube|stripe|razorpay|paypal|google (?:maps|calendar|sheets|analytics|reviews)|mailchimp|hubspot|calendly|shopify|zapier|salesforce|quickbooks|xero|notion|slack|tally|swiggy|zomato|our crm';
+export const MONEY = '(?:₹|rs\\.?|inr|us\\$|\\$|£|€|usd|eur|gbp) ?\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?: ?(?:k|lakhs?|thousand))?|\\d(?:[\\d,]*\\d)?(?:\\.\\d+)?(?: ?k)? ?(?:rupees|dollars|pounds|euros|lakhs?|usd|inr|eur|gbp)';
+export const PAGE = 'home(?: ?page)?|about(?: us)?|contact(?: us)?|services|products|menu|gallery|portfolio|blog|faqs?|team|pricing|testimonials|news|events';
+export const STUFF = 'photos?|photographs|pictures|images|text|copy|content|words|wording|videos?|descriptions';
+export const LANGUAGE = 'english|hindi|marathi|gujarati|tamil|telugu|kannada|bengali|punjabi|urdu|malayalam|french|german|spanish|italian|portuguese|dutch|arabic|chinese|mandarin|japanese|korean|russian|polish|welsh';
+export const SERVICE = 'instagram|facebook|whatsapp|youtube|stripe|razorpay|paypal|google (?:maps|calendar|sheets|analytics|reviews)|mailchimp|hubspot|calendly|shopify|zapier|salesforce|quickbooks|xero|notion|slack|tally|swiggy|zomato|our crm';
 
-const pageCount = (m: string) => {
+export const pageCount = (m: string) => {
   const n = m.toLowerCase().match(new RegExp(`\\d+|${Object.keys(NUM).join('|')}`))?.[0];
   return n ? String(NUM[n] ?? Number(n)) : '1';
 };
-const plain = (m: string) => m.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const plain = (m: string) => m.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
-function dateValue(m: string) {
+export function dateValue(m: string) {
   const text = m.toLowerCase();
   const month = text.match(new RegExp(`\\b(${MONTH})\\b`))?.[1]?.slice(0, 3);
   const day = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\b/)?.[1];
@@ -123,7 +123,7 @@ export const DETECTORS: Detector[] = [
     check: (m, s) => (siteMoney(m, s) === false ? false : undefined),
     pattern: rx(`(?:about|around|roughly|approximately|approx\\.?|~) ?(?:${MONEY})`) },
   { decision: 'budget', topic: 'the budget', check: siteMoney, ownsPossession: true, value: (m) => m.replace(/[^\d.k]/gi, '').toLowerCase(),
-    pattern: rx(`(?:up to |max(?:imum)?(?: of)? |under )?(?:${MONEY})(?: ?(?:-|–|to) ?(?:${MONEY}|\\d[\\d,]*k?))?|budget(?: is|:| of)? \\d[\\d,]*k?`) },
+    pattern: rx(`(?:up to |max(?:imum)?(?: of)? |under )?(?:${MONEY})(?: ?(?:-|–|to) ?(?:${MONEY}|\\d[\\d,]*k?))?|budget(?: is|:| of)? \\d[\\d,]*k?(?![\\d,.]*\\d| ?(?:lakhs?|thousand|rupees|dollars|pounds|euros|usd|inr|eur|gbp))`) },
   { decision: 'budget', topic: 'the budget', vague: 'vague', ownsNegation: true, ownsPossession: true,
     pattern: rx('cheap(?:ly)?|affordable|(?:low|small|tight|limited|reasonable|flexible|decent) (?:budget|price|cost)|budget is (?:low|small|tight|limited|flexible)|(?:not|n[\'’]t) (?:too |very |be too )?expensive|no (?:fixed |set )?budget|on a budget') },
 
@@ -182,7 +182,7 @@ export const SHORT_ANSWERS: ShortAnswer[] = [
   { decision: 'scope', topic: 'the number of pages', value: pageCount, pattern: whole(`(?:just |only )?(?:${N})`) },
   { decision: 'budget', topic: 'the budget', value: (m) => m.replace(/[^\d.k]/gi, '').toLowerCase(), pattern: whole('(?:up to |max(?:imum)? )?\\d[\\d,]*(?:\\.\\d+)? ?k?') },
   { decision: 'devices', topic: 'devices', pattern: whole('(?:on )?(?:mostly |mainly )?(?:(?:their |a )?(?:phones?|mobiles?|computers?|laptops?|desktops?|tablets?)|both)(?: (?:and|&) (?:phones?|mobiles?|computers?|laptops?|desktops?|tablets?))?') },
-  { decision: 'content', topic: 'who provides the content', pattern: whole('(?:i|we|you|[\\p{L}]+|my [\\p{L}]+|our [\\p{L}]+)(?:[\'’]ll| will| can) (?:do|send|write|provide|handle) (?:it|them|that|both|everything|all of it)') },
+  { decision: 'content', topic: 'who provides the content', pattern: whole('(?:i|we|you|[\\p{L}]+|my [\\p{L}]+|our [\\p{L}]+)(?:[\'’]ll| will| can)(?: (?:do|send|write|provide|handle) (?:it|them|that|both|everything|all of it))?|me|us|i do|we do') },
   { decision: 'upkeep', topic: 'upkeep', pattern: whole('(?:i|we|you|[\\p{L}]+|my [\\p{L}]+|our [\\p{L}]+)(?:[\'’]ll| will| can) (?:do|handle|update|manage) (?:it|that|everything)') },
   { decision: 'finished', topic: 'what counts as finished', pattern: whole('when [^?]{6,80}') },
 ];

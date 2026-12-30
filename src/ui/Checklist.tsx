@@ -1,10 +1,17 @@
-import { askedFor, checklist } from '../engine/outputs';
+import { askedFor, checklist, pickedIn } from '../engine/outputs';
+import { pickText } from '../engine/picks';
 import { DECISIONS, type Analysis } from '../engine/types';
 
 type Props = { analysis: Analysis; ticked: string[]; onTick: (id: string) => void };
 
 export function Checklist({ analysis, ticked, onTick }: Props) {
-  const items = checklist(analysis);
+  const name = (id: string) => DECISIONS.find((d) => d.id === id)!.name;
+  const items = [
+    ...checklist(analysis).map((f) => ({
+      id: f.id, text: <span className="client">“{f.evidence.quote}”</span>, from: name(f.decision) + (askedFor(analysis, f) ? `, answering “${askedFor(analysis, f)}”` : ''),
+    })),
+    ...pickedIn(analysis).map((p) => ({ id: `picked/${p.decision}/${p.about ?? ''}/${p.choice}`, text: <span className="item cap">{pickText(p)}</span>, from: `${name(p.decision)}, picked by client` })),
+  ];
   if (items.length === 0) {
     return (
       <div className="notice">
@@ -22,7 +29,7 @@ export function Checklist({ analysis, ticked, onTick }: Props) {
           <li key={f.id}>
             <label>
               <input type="checkbox" checked={ticked.includes(f.id)} onChange={() => onTick(f.id)} />
-              <span><span className="client">“{f.evidence.quote}”</span><small>{DECISIONS.find((d) => d.id === f.decision)!.name}{askedFor(analysis, f) && `, answering “${askedFor(analysis, f)}”`}</small></span>
+              <span>{f.text}<small>{f.from}</small></span>
             </label>
           </li>
         ))}

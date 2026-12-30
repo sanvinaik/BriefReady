@@ -3,7 +3,8 @@ import { ANSWER_DETECTORS, DETECTORS, NO, NO_SETTLES, SHORT_ANSWERS, YES, YES_SE
 import { finalCheck, findingId, quoteMatches, type Candidate } from './finalCheck';
 import { looksEnglish } from './language';
 import type { Span } from './split';
-import { DECISIONS, type Analysis, type Answer, type DecisionState, type Finding, type Source } from './types';
+import { DECISIONS, type Analysis, type Answer, type ContentPart, type DecisionState, type Finding, type Pick, type Source } from './types';
+import { isIn } from './picks';
 
 const overlaps = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
 const LONGEST_CLIPPING = 70;
@@ -38,7 +39,7 @@ function candidatesIn(source: Source, sentence: Sentence, detectors: Detector[])
 }
 
 /** Puts one sentence's candidates through the final check. */
-function check(source: Source, sentence: Sentence, found: Candidate[], followedBy?: string): Entry[] {
+function check(source: Source, sentence: Sentence, found: Candidate[], followedBy?: Span): Entry[] {
   const out: Entry[] = [];
   for (const c of found) {
     c.context.followedBy = followedBy;
@@ -60,7 +61,7 @@ function readAll(source: Source, find: (s: Sentence) => Candidate[]): { sentence
   const entries = sentences.flatMap((s, i) => {
     const next = sentences[i + 1];
     // Only a sentence with nothing of its own can be about the one before it.
-    const followedBy = next && found[i + 1]!.length === 0 ? source.text.slice(next.start, next.end) : undefined;
+    const followedBy = next && found[i + 1]!.length === 0 ? { start: next.start, end: next.end } : undefined;
     return check(source, s, found[i]!, followedBy);
   });
   return { sentences, entries };
@@ -85,14 +86,15 @@ function widen(source: Source, sentence: Sentence, f: Finding, all: Candidate[])
 function markConflicts(entries: Entry[]): Finding[] {
   return entries.map(({ finding, value }) => {
     if (finding.label !== 'confirmed') return finding;
-    const clash = entries.some(({ finding: other, value: otherValue }) => {
+    const clash = entries.find(({ finding: other, value: otherValue }) => {
       if (other === finding || other.label !== 'confirmed' || other.decision !== finding.decision) return false;
       if (value !== undefined && otherValue !== undefined) return value !== otherValue;
       return other.topic === finding.topic && !!other.ruledOut !== !!finding.ruledOut;
     });
     if (!clash) return finding;
     const { id, decision, topic, evidence } = finding;
-    return { id, decision, topic, evidence, label: 'unclear', reason: 'conflict' };
+    const why = { rule: 'conflict' as const, detail: evidence, trigger: clash.finding.evidence };
+    return { id, decision, topic, evidence, label: 'unclear', reason: 'conflict', why };
   });
 }
 
@@ -116,7 +118,7 @@ export function readAnswer(answer: Answer): Entry[] {
       const yes = YES.test(quote);
       const no = NO.test(quote);
       const settles = (yes && (yesNo || YES_SETTLES.includes(decision))) || (no && (yesNo || NO_SETTLES.includes(decision)));
-      if (settles) return [{ ...base, context: { ...base.context, saysNo: no }, topic: about ?? decision, ...(no && yesNo && { refusal: true as const }) }];
+      if (settles) return [{ ...base, context: { ...base.context, saysNo: no }, topic: about ?? decision, ...(no && yesNo ? { refusal: true as const } : yes ? { agreement: true as const } : {}) }];
     }
     return [];
   };
@@ -133,10 +135,34 @@ export function readAnswer(answer: Answer): Entry[] {
   const end = answer.text.trimEnd().length;
   const evidence = { sourceId: source.id, start, end, quote: answer.text.slice(start, end) };
   const reason = unsure || soundsUnsure(evidence.quote) ? 'undecided' : /\?\s*$/.test(evidence.quote) ? 'question' : 'unread';
-  return [{ finding: { id: findingId(decision, evidence), decision, topic: about ?? decision, evidence, label: 'unclear', reason } }];
+  return [{ finding: { id: findingId(decision, evidence), decision, topic: about ?? decision, evidence, label: 'unclear', reason, why: { rule: 'unreadable', detail: evidence } } }];
 }
 
-function decide(entries: Entry[], answers: Answer[]): DecisionState[] {
+const COVERS: Record<ContentPart, RegExp> = {
+  text: /\b(?:text|copy|content|words|wording|descriptions|everything|both|all of it)\b/i,
+  photos: /\b(?:photos?|photographs|pictures|images|content|everything|both|all of it)\b/i,
+};
+export const partsCovered = (quote: string) => (['text', 'photos'] as const).filter((p) => COVERS[p].test(quote));
+
+/** "Priya will send the photos" leaves the text open. Returns the half nobody is named for. */
+function uncovered(findings: Finding[], answers: Answer[]): ContentPart | undefined {
+  const clear = findings.filter((f) => f.label === 'confirmed');
+  if (clear.length === 0) return undefined;
+  const covered = new Set(
+    clear.flatMap((f): ContentPart[] => {
+      const named = partsCovered(f.evidence.quote);
+      if (named.length > 0) return named;
+      // "Meera will do it" is about whatever was asked.
+      const about = answers.find((a) => `answer-${a.id}` === f.evidence.sourceId)?.about;
+      return about === 'the text' ? ['text'] : about === 'the photos' ? ['photos'] : f.evidence.sourceId === 'message' ? [] : ['text', 'photos'];
+    }),
+  );
+  // "I'll send the videos" names neither, so the text is still open.
+  if (!covered.has('text')) return 'text';
+  return covered.has('photos') ? undefined : 'photos';
+}
+
+function decide(entries: Entry[], answers: Answer[], allPicks: Pick[] = []): DecisionState[] {
   return DECISIONS.map(({ id, name }) => {
     let own = entries.filter((e) => e.finding.decision === id);
     let replaced: Entry[] = [];
@@ -154,21 +180,30 @@ function decide(entries: Entry[], answers: Answer[]): DecisionState[] {
       own = [...reply, ...own.filter((e) => !gone.includes(e))];
     }
 
+    // A tap replaces what the client wrote about the same thing. It never becomes a quote.
+    const picks = allPicks.filter((p) => p.decision === id);
+    const checked = markConflicts(own);
+    const tapped = own.filter((e, i) =>
+      id === 'features' ? picks.some((p) => p.about === e.finding.topic) : picks.length > 0 && checked[i]!.label === 'unclear');
+    replaced = [...replaced, ...tapped];
+    own = own.filter((e) => !tapped.includes(e));
+
     let findings = markConflicts(own);
     const isPartial = (f: Finding) => f.label === 'confirmed' && !!f.partial;
     // Once pages are discussed, a bare "website" adds nothing.
     if (findings.some((f) => !isPartial(f))) findings = findings.filter((f) => !isPartial(f));
     else findings = findings.slice(0, 1);
-    const label = findings.some((f) => f.label === 'unclear')
+    const open = id === 'content' ? uncovered(findings, answers) : undefined;
+    const label = open || findings.some((f) => f.label === 'unclear')
       ? 'unclear'
       : findings.some((f) => f.label === 'confirmed' && !f.ruledOut && !f.partial)
         ? 'confirmed'
-        : 'missing';
-    return { id, name, label, findings, replaced: replaced.map((e) => e.finding) };
+        : picks.some(isIn) ? 'picked' : 'missing';
+    return { id, name, label, findings, picks, ...(open && { open }), replaced: replaced.map((e) => e.finding) };
   });
 }
 
-export function analyse(text: string, answers: Answer[] = []): Analysis {
+export function analyse(text: string, answers: Answer[] = [], picks: Pick[] = []): Analysis {
   const source: Source = { id: 'message', text };
   const readable = looksEnglish(text);
   const { sentences, entries } = readAll(source, (s) => 
@@ -183,6 +218,7 @@ export function analyse(text: string, answers: Answer[] = []): Analysis {
     findings,
     sentences: sentences.map((s) => ({ start: s.start, end: s.end, used: findings.some((f) => overlaps(f.evidence, s)) })),
     answers,
-    decisions: decide(entries, answers),
+    picks,
+    decisions: decide(entries, answers, picks),
   };
 }
