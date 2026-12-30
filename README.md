@@ -10,7 +10,9 @@ Built by team Invictus Nexus for the HackTheFuture Hackathon, Full-Stack Product
 
 ## Try it
 
-You need [Node.js](https://nodejs.org) 24.
+Open **[briefready-gray-nine.vercel.app](https://briefready-gray-nine.vercel.app)** and pick one of the four samples, or paste a message of your own.
+
+To run it yourself, you need [Node.js](https://nodejs.org) 24.
 
 ```sh
 git clone https://github.com/sanvinaik/BriefReady.git
@@ -19,7 +21,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 and pick one of the four samples, or paste a message of your own.
+Then open http://localhost:5173.
 
 ## What it does
 
@@ -45,7 +47,7 @@ The Questions tab makes a link and a QR code. On their phone, the client picks o
 
 There's no server behind this. The questions sit in the part of the link after `#`, which browsers don't send to the host, and the answers come back inside the message. The link holds up to eight questions and the short quotes in them, not the client's message.
 
-A phone can't open `localhost`, so the QR code only works on another device once the app is hosted. The build uses relative paths, so `dist` can go on any static host, including a subfolder on GitHub Pages.
+A phone can't open `localhost`, so make the link on the live site if you want to use it on another device. The build uses relative paths, so `dist` can go on any static host, including a subfolder on GitHub Pages.
 
 ## Optional AI
 
