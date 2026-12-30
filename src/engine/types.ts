@@ -1,0 +1,61 @@
+export const DECISIONS = [
+  { id: 'scope', name: 'Pages and scope', question: 'Which pages do you need?' },
+  { id: 'features', name: 'Main features', question: 'What should visitors be able to do on the site?' },
+  { id: 'content', name: 'Content', question: 'Who will provide the text and photos?' },
+  { id: 'branding', name: 'Branding', question: 'Can you share two or three sites you like the look of?' },
+  { id: 'deadline', name: 'Deadline', question: 'When does it need to be live?' },
+  { id: 'budget', name: 'Budget', question: 'What budget have you set aside for this?' },
+  { id: 'hosting', name: 'Hosting and domain', question: 'Do you already have a domain and hosting?' },
+  { id: 'devices', name: 'Devices', question: 'Will most visitors use a phone or a computer?' },
+  { id: 'languages', name: 'Languages', question: 'Which languages should the site be in?' },
+  { id: 'accessibility', name: 'Accessibility', question: 'Are there accessibility standards the site must meet?' },
+  { id: 'services', name: 'Other services', question: 'Does it need to connect to anything you already use?' },
+  { id: 'upkeep', name: 'Upkeep', question: 'Who will update the site after launch?' },
+  { id: 'finished', name: 'What counts as finished', question: 'How will you decide the site is done?' },
+] as const;
+
+export type DecisionId = (typeof DECISIONS)[number]['id'];
+export type Label = 'confirmed' | 'unclear' | 'missing';
+
+/** A clipping: where a phrase sits in the client's message, and what it says there. */
+export type Evidence = { sourceId: string; start: number; end: number; quote: string };
+
+export type ReasonCode =
+  | 'vague'
+  | 'undecided'
+  | 'question'
+  | 'elsewhere'
+  | 'relative-date'
+  | 'ambiguous-date'
+  | 'approximate'
+  | 'weak-refusal'
+  | 'conflict'
+  | 'other-subject'
+  | 'incomplete';
+
+/**
+ * A confirmed finding has nowhere to put text written by the tool.
+ * `partial` means the words are clear but don't settle the decision ("website" without pages).
+ */
+export type Finding = { id: string; decision: DecisionId; topic: string; evidence: Evidence } & (
+  | { label: 'confirmed'; ruledOut?: true; partial?: true }
+  | { label: 'unclear'; reason: ReasonCode }
+);
+
+export type DecisionState = {
+  id: DecisionId;
+  name: string;
+  label: Label;
+  findings: Finding[];
+};
+
+export type Question = { decision: DecisionId; text: string; why: string };
+
+export type Source = { id: string; text: string };
+
+export type Analysis = {
+  source: Source;
+  readable: boolean;
+  findings: Finding[];
+  decisions: DecisionState[];
+};
