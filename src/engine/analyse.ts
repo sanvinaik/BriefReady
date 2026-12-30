@@ -1,17 +1,19 @@
-import { readSentences, type Sentence } from './context';
-import { DETECTORS } from './detect';
-import { finalCheck, quoteMatches, type Candidate } from './finalCheck';
+import { readSentences, soundsUnsure, type Sentence } from './context';
+import { ANSWER_DETECTORS, DETECTORS, NO, NO_SETTLES, SHORT_ANSWERS, YES, YES_SETTLES, type Detector } from './detect';
+import { finalCheck, findingId, quoteMatches, type Candidate } from './finalCheck';
 import { looksEnglish } from './language';
 import type { Span } from './split';
-import { DECISIONS, type Analysis, type DecisionState, type Finding, type Source } from './types';
+import { DECISIONS, type Analysis, type Answer, type DecisionState, type Finding, type Source } from './types';
 
 const overlaps = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
 const LONGEST_CLIPPING = 70;
 
-function candidatesIn(source: Source, sentence: Sentence): Candidate[] {
+type Entry = { finding: Finding; value?: string };
+
+function candidatesIn(source: Source, sentence: Sentence, detectors: Detector[]): Candidate[] {
   const body = source.text.slice(sentence.start, sentence.end);
   const found: Candidate[] = [];
-  for (const d of DETECTORS) {
+  for (const d of detectors) {
     for (const m of body.matchAll(d.pattern)) {
       const start = sentence.start + m.index;
       const span = { start, end: start + m[0].length };
@@ -32,29 +34,55 @@ function candidatesIn(source: Source, sentence: Sentence): Candidate[] {
       });
     }
   }
+  return found;
+}
+
+/** Puts one sentence's candidates through the final check. */
+function check(source: Source, sentence: Sentence, found: Candidate[], followedBy?: string): Entry[] {
+  const out: Entry[] = [];
   for (const c of found) {
+    c.context.followedBy = followedBy;
+    c.context.others = found.filter((f) => f !== c).map((f) => f.evidence);
     c.context.hasOwnDetail = (part) => found.some((f) => f !== c && overlaps(f.evidence, part));
   }
-  return found;
+  for (const c of found) {
+    const checked = finalCheck(source, c);
+    if (!checked) continue;
+    const finding = widen(source, sentence, checked, found);
+    if (quoteMatches(source, finding.evidence)) out.push({ finding, value: c.value });
+  }
+  return out;
+}
+
+function readAll(source: Source, find: (s: Sentence) => Candidate[]): { sentences: Sentence[]; entries: Entry[] } {
+  const sentences = readSentences(source.text);
+  const found = sentences.map(find);
+  const entries = sentences.flatMap((s, i) => {
+    const next = sentences[i + 1];
+    // Only a sentence with nothing of its own can be about the one before it.
+    const followedBy = next && found[i + 1]!.length === 0 ? source.text.slice(next.start, next.end) : undefined;
+    return check(source, s, found[i]!, followedBy);
+  });
+  return { sentences, entries };
 }
 
 /** Shows the doubt or refusal along with the detail: "Maybe a blog later" or "No blog", not "blog". */
 function widen(source: Source, sentence: Sentence, f: Finding, all: Candidate[]): Finding {
   const needsContext =
-    f.label === 'confirmed' ? f.ruledOut : ['undecided', 'weak-refusal', 'elsewhere', 'question'].includes(f.reason);
+    f.label === 'confirmed' ? f.ruledOut : ['undecided', 'weak-refusal', 'elsewhere', 'question', 'unread'].includes(f.reason);
   if (!needsContext) return f;
   const part = sentence.parts.find((p) => p.start <= f.evidence.start && p.end >= f.evidence.end);
   if (!part || part.end - part.start > LONGEST_CLIPPING) return f;
-  const crowded = all.some((c) => `${c.decision}:${c.evidence.start}:${c.evidence.end}` !== f.id && overlaps(c.evidence, part));
+  const crowded = all.some((c) => findingId(c.decision, c.evidence) !== f.id && overlaps(c.evidence, part));
   if (crowded) return f;
   const joiner = source.text.slice(part.start, f.evidence.start).match(/^(?:and|but|so|then|although|though|however)\s+/i);
   const start = part.start + (joiner?.[0].length ?? 0);
   const evidence = { ...f.evidence, start, end: part.end, quote: source.text.slice(start, part.end) };
-  return { ...f, id: `${f.decision}:${start}:${part.end}`, evidence };
+  return { ...f, id: findingId(f.decision, evidence), evidence };
 }
 
 /** Only the client can pick between "5 pages" and "8 pages", or "a blog" and "no blog". */
-function markConflicts(entries: { finding: Finding; value?: string }[]): Finding[] {
+function markConflicts(entries: Entry[]): Finding[] {
   return entries.map(({ finding, value }) => {
     if (finding.label !== 'confirmed') return finding;
     const clash = entries.some(({ finding: other, value: otherValue }) => {
@@ -68,38 +96,93 @@ function markConflicts(entries: { finding: Finding; value?: string }[]): Finding
   });
 }
 
-function decide(findings: Finding[]): DecisionState[] {
+/** Reads a client's reply with the same rules, looking only at the decision they were asked about. */
+export function readAnswer(answer: Answer): Entry[] {
+  const { decision, about, yesNo } = answer;
+  const source: Source = { id: `answer-${answer.id}`, text: answer.text };
+  const detectors = [...DETECTORS, ...ANSWER_DETECTORS]
+    .filter((d) => d.decision === decision && !d.partial)
+    // Asked for a budget, "₹40,000" can only be the budget.
+    .map((d) => (decision === 'budget' ? { ...d, check: undefined } : d));
+
+  const find = (sentence: Sentence): Candidate[] => {
+    const found = candidatesIn(source, sentence, detectors);
+    if (found.length > 0) return found;
+    for (const part of sentence.parts) {
+      const quote = source.text.slice(part.start, part.end);
+      const base = { decision, evidence: { sourceId: source.id, ...part, quote }, sentence, context: { ownsPossession: true, ownsNegation: true } };
+      const short = SHORT_ANSWERS.find((d) => d.decision === decision && d.pattern.test(quote));
+      if (short) return [{ ...base, topic: short.topic, ...(short.value && { value: short.value(quote) }) }];
+      const yes = YES.test(quote);
+      const no = NO.test(quote);
+      const settles = (yes && (yesNo || YES_SETTLES.includes(decision))) || (no && (yesNo || NO_SETTLES.includes(decision)));
+      if (settles) return [{ ...base, context: { ...base.context, saysNo: no }, topic: about ?? decision, ...(no && yesNo && { refusal: true as const }) }];
+    }
+    return [];
+  };
+
+  const { sentences, entries } = looksEnglish(answer.text) ? readAll(source, find) : { sentences: [], entries: [] };
+  const unsure = sentences.some(
+    (s) => soundsUnsure(source.text.slice(s.start, s.end)) && !entries.some((e) => overlaps(e.finding.evidence, s)),
+  );
+  if (entries.length > 0 && !unsure) return entries;
+
+  // We couldn't read it, or part of it sounds unsure. Quote it all back and keep the question open.
+  const start = answer.text.search(/\S/);
+  if (start < 0) return [];
+  const end = answer.text.trimEnd().length;
+  const evidence = { sourceId: source.id, start, end, quote: answer.text.slice(start, end) };
+  const reason = unsure || soundsUnsure(evidence.quote) ? 'undecided' : /\?\s*$/.test(evidence.quote) ? 'question' : 'unread';
+  return [{ finding: { id: findingId(decision, evidence), decision, topic: about ?? decision, evidence, label: 'unclear', reason } }];
+}
+
+function decide(entries: Entry[], answers: Answer[]): DecisionState[] {
   return DECISIONS.map(({ id, name }) => {
-    let own = findings.filter((f) => f.decision === id);
+    let own = entries.filter((e) => e.finding.decision === id);
+    let replaced: Entry[] = [];
+    for (const answer of answers.filter((a) => a.decision === id)) {
+      const reply = readAnswer(answer);
+      const topics = new Set(reply.map((e) => e.finding.topic));
+      const settled = reply.some((e) => e.finding.label === 'confirmed');
+      // An answer about the blog says nothing about the shop.
+      const current = markConflicts(own);
+      const superseded = (e: Entry, i: number) =>
+        current[i]!.label === 'unclear' &&
+        (id !== 'features' || topics.has(e.finding.topic) || (e.finding.topic === 'features' && settled));
+      const gone = own.filter(superseded);
+      replaced = [...replaced, ...gone];
+      own = [...reply, ...own.filter((e) => !gone.includes(e))];
+    }
+
+    let findings = markConflicts(own);
     const isPartial = (f: Finding) => f.label === 'confirmed' && !!f.partial;
     // Once pages are discussed, a bare "website" adds nothing.
-    if (own.some((f) => !isPartial(f))) own = own.filter((f) => !isPartial(f));
-    else own = own.slice(0, 1);
-    const label = own.some((f) => f.label === 'unclear')
+    if (findings.some((f) => !isPartial(f))) findings = findings.filter((f) => !isPartial(f));
+    else findings = findings.slice(0, 1);
+    const label = findings.some((f) => f.label === 'unclear')
       ? 'unclear'
-      : own.some((f) => f.label === 'confirmed' && !f.ruledOut && !f.partial)
+      : findings.some((f) => f.label === 'confirmed' && !f.ruledOut && !f.partial)
         ? 'confirmed'
         : 'missing';
-    return { id, name, label, findings: own };
+    return { id, name, label, findings, replaced: replaced.map((e) => e.finding) };
   });
 }
 
-export function analyse(text: string, sourceId = 'message'): Analysis {
-  const source: Source = { id: sourceId, text };
+export function analyse(text: string, answers: Answer[] = []): Analysis {
+  const source: Source = { id: 'message', text };
   const readable = looksEnglish(text);
-  const entries: { finding: Finding; value?: string }[] = [];
-  if (readable) {
-    for (const sentence of readSentences(text)) {
-      const candidates = candidatesIn(source, sentence);
-      for (const c of candidates) {
-        const checked = finalCheck(source, c);
-        if (!checked) continue;
-        const finding = widen(source, sentence, checked, candidates);
-        if (quoteMatches(source, finding.evidence)) entries.push({ finding, value: c.value });
-      }
-    }
-  }
-  const decisions = decide(markConflicts(entries));
-  const findings = decisions.flatMap((d) => d.findings).sort((a, b) => a.evidence.start - b.evidence.start);
-  return { source, readable, findings, decisions };
+  const { sentences, entries } = readAll(source, (s) => 
+    readable ? candidatesIn(source, s, DETECTORS).map((c) => ({ ...c, context: { ...c.context, mustBeAsked: c.decision === 'features' } })) : [],
+  );
+  const findings = decide(entries, [])
+    .flatMap((d) => d.findings)
+    .sort((a, b) => a.evidence.start - b.evidence.start);
+  return {
+    source,
+    readable,
+    findings,
+    sentences: sentences.map((s) => ({ start: s.start, end: s.end, used: findings.some((f) => overlaps(f.evidence, s)) })),
+    answers,
+    decisions: decide(entries, answers),
+  };
 }

@@ -92,7 +92,7 @@ export const DETECTORS: Detector[] = [
   feature('online payments', '(?:online |card )payments?|pay online|checkout'),
   feature('search', 'search (?:bar|box|function|feature)'),
   feature('live chat', 'live chat|chat ?bot'),
-  feature('a map', '(?:location |interactive )map|map of'),
+  feature('a map', '(?:location |interactive |google )map|map of|(?<=an? )map'),
   feature('customer reviews', 'testimonials|customer reviews'),
   feature('downloads', 'downloadable [\\p{L}]+'),
   feature('features', '(?:all )?the usual (?:features|stuff|things)|basic features|cool features|user[- ]friendly|interactive|bells and whistles|and so on|etc', { vague: 'vague' }),
@@ -154,6 +154,41 @@ export const DETECTORS: Detector[] = [
   { decision: 'upkeep', topic: 'upkeep', vague: 'vague', pattern: rx('easy to (?:update|maintain|manage|edit)') },
 
   // What counts as finished
+  { decision: 'finished', topic: 'what counts as finished', vague: 'vague',
+    pattern: rx('(?:done |finished |complete )?when (?:it|everything|i|we)(?:[\'’]s|[\'’]m|[\'’]re| is| am| are)? (?:all )?(?:looks? )?(?:happy|good|right|great|ready|perfect|like it|love it)') },
   { decision: 'finished', topic: 'what counts as finished',
     pattern: rx('(?:done|finished|complete) when [^.!?;\\n]{3,80}|(?:i|we|[\\p{L}]+|my [\\p{L}]+|our [\\p{L}]+)(?:[\'’]ll| will| has to| have to| must) (?:approve|sign (?:it )?off)(?: (?:on )?(?:it|the (?:web ?)?site|the design|everything))?') },
 ];
+
+const whole = (s: string) => new RegExp(`^(?:${s})$`, 'iu');
+const LIST = (item: string) => `(?:${item})(?:(?:, and |, | and | & )(?:${item}))*`;
+
+/**
+ * People answer a direct question in fewer words: "15 January", not "by 15 January".
+ * These only run on an answer, and only for the decision that was asked about.
+ */
+export const ANSWER_DETECTORS: Detector[] = [
+  { decision: 'scope', topic: 'the pages', pattern: rx(`${LIST(`(?:an? |the )?(?:${PAGE})(?: page)?`)}(?: pages?)?`) },
+  { decision: 'deadline', topic: 'the deadline', value: dateValue, check: siteDate, pattern: rx(DATE) },
+  { decision: 'branding', topic: 'the look', pattern: rx('(?:https?:\\/\\/)?(?:www\\.)?[\\p{L}\\d-]+(?:\\.[a-z]{2,})+(?:\\/[^\\s,]*)?') },
+  { decision: 'languages', topic: 'languages', pattern: rx(`(?:only |just )?${LIST(LANGUAGE)}(?: only)?`) },
+  { decision: 'services', topic: 'other services', pattern: rx(LIST(`(?:our )?(?:${SERVICE})`)) },
+];
+
+type ShortAnswer = Pick<Detector, 'decision' | 'topic' | 'pattern' | 'value'>;
+
+/** Answers so short that the whole part has to match. */
+export const SHORT_ANSWERS: ShortAnswer[] = [
+  { decision: 'scope', topic: 'the number of pages', value: pageCount, pattern: whole(`(?:just |only )?(?:${N})`) },
+  { decision: 'budget', topic: 'the budget', value: (m) => m.replace(/[^\d.k]/gi, '').toLowerCase(), pattern: whole('(?:up to |max(?:imum)? )?\\d[\\d,]*(?:\\.\\d+)? ?k?') },
+  { decision: 'devices', topic: 'devices', pattern: whole('(?:on )?(?:mostly |mainly )?(?:(?:their |a )?(?:phones?|mobiles?|computers?|laptops?|desktops?|tablets?)|both)(?: (?:and|&) (?:phones?|mobiles?|computers?|laptops?|desktops?|tablets?))?') },
+  { decision: 'content', topic: 'who provides the content', pattern: whole('(?:i|we|you|[\\p{L}]+|my [\\p{L}]+|our [\\p{L}]+)(?:[\'’]ll| will| can) (?:do|send|write|provide|handle) (?:it|them|that|both|everything|all of it)') },
+  { decision: 'upkeep', topic: 'upkeep', pattern: whole('(?:i|we|you|[\\p{L}]+|my [\\p{L}]+|our [\\p{L}]+)(?:[\'’]ll| will| can) (?:do|handle|update|manage) (?:it|that|everything)') },
+  { decision: 'finished', topic: 'what counts as finished', pattern: whole('when [^?]{6,80}') },
+];
+
+export const YES = whole('yes|yes please|yep|yeah|definitely|of course|absolutely');
+export const NO = whole('no|no thanks|no thank you|nope|not needed|none|nothing');
+/** Decisions where "yes" or "no" says enough on its own. */
+export const YES_SETTLES: DecisionId[] = ['hosting'];
+export const NO_SETTLES: DecisionId[] = ['hosting', 'services', 'accessibility'];

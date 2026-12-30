@@ -1,32 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
-import { brief, briefText, ruledOut, type BriefLine, type Edits } from '../engine/outputs';
+import { useEffect, useRef, useState, type Dispatch } from 'react';
+import { askedFor, brief, briefText, extras, ruledOut, type BriefLine, type Edits, type Notes } from '../engine/outputs';
 import type { Analysis, DecisionId } from '../engine/types';
+import type { Action } from '../session';
 import { CopyButton } from './CopyButton';
 
-type Props = { analysis: Analysis; edits: Edits; onEdit: (id: DecisionId, text: string) => void };
+type Props = { analysis: Analysis; edits: Edits; notes: Notes; dispatch: Dispatch<Action> };
+type OnEdit = (id: DecisionId, text: string) => void;
 
-export function Brief({ analysis, edits, onEdit }: Props) {
+export function Brief({ analysis, edits, notes, dispatch }: Props) {
+  const onEdit: OnEdit = (id, text) => dispatch({ type: 'edit', id, text });
+  const more = extras(analysis, notes);
   const out = ruledOut(analysis);
   return (
     <>
       <div className="bar">
-        <CopyButton label="Copy brief" text={() => briefText(analysis, edits, false)} />
-        <CopyButton label="Copy as Markdown" text={() => briefText(analysis, edits, true)} secondary />
+        <CopyButton label="Copy brief" text={() => briefText(analysis, edits, false, notes)} />
+        <CopyButton label="Copy as Markdown" text={() => briefText(analysis, edits, true, notes)} secondary />
       </div>
       <div className="fields">
         {brief(analysis, edits).map((line) => <Field key={line.id} line={line} onEdit={onEdit} />)}
       </div>
+      {more.length > 0 && (
+        <section className="excluded" aria-labelledby="more">
+          <h2 id="more">More details</h2>
+          <ul>
+            {more.map((x) => (
+              <li key={x.id} className="more">
+                <div><p>{x.text}</p><strong>{x.note}</strong><small>Written down by you</small></div>
+                <button className="quiet" aria-label={`Remove the reply to “${x.text}”`} onClick={() => dispatch({ type: 'note', id: x.id, text: '' })}>Remove</button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="excluded" aria-labelledby="excluded">
         <h2 id="excluded">Not included</h2>
         {out.length > 0
-          ? <ul>{out.map((f) => <li key={f.id}><q>{f.evidence.quote}</q><small className="t-confirmed">The client ruled out {f.topic}</small></li>)}</ul>
+          ? <ul>{out.map((f) => <li key={f.id}><q>{f.evidence.quote}</q><small className="t-confirmed">The client ruled out {f.topic}{askedFor(analysis, f) && ' in an answer'}</small></li>)}</ul>
           : <p>Nothing yet. The client hasn’t clearly ruled anything out.</p>}
       </section>
     </>
   );
 }
 
-function Field({ line, onEdit }: { line: BriefLine; onEdit: Props['onEdit'] }) {
+function Field({ line, onEdit }: { line: BriefLine; onEdit: OnEdit }) {
   const [draft, setDraft] = useState<string | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -41,10 +58,10 @@ function Field({ line, onEdit }: { line: BriefLine; onEdit: Props['onEdit'] }) {
     wasEditing.current = editing;
   }, [editing]);
 
-  const start = () => setDraft(line.from === 'you' ? line.text : line.from === 'client' ? line.quotes.join(', ') : '');
+  const start = () => setDraft(line.from === 'you' ? line.text : line.from === 'client' ? line.quotes.map((x) => x.text).join(', ') : '');
   const finish = () => {
     // Saving the client's words unchanged isn't an edit.
-    if (!(line.from === 'client' && draft === line.quotes.join(', '))) onEdit(line.id, draft ?? '');
+    if (!(line.from === 'client' && draft === line.quotes.map((x) => x.text).join(', '))) onEdit(line.id, draft ?? '');
     setDraft(null);
   };
 
@@ -73,7 +90,14 @@ function Field({ line, onEdit }: { line: BriefLine; onEdit: Props['onEdit'] }) {
     <div className="field">
       <h2>{line.name}</h2>
       <div>
-        {line.from === 'client' && <>{line.quotes.map((x, i) => <p className="client" key={i}>“{x}”</p>)}<small className="t-confirmed">From the client</small></>}
+        {line.from === 'client' && line.quotes.map((x, i) => (
+          <div key={i}>
+            <p className="client">“{x.text}”</p>
+            {(x.asked || i === line.quotes.length - 1 || line.quotes[i + 1]?.asked) && (
+              <small className="t-confirmed">{x.asked ? `Answer to “${x.asked}”` : 'From the client'}</small>
+            )}
+          </div>
+        ))}
         {line.from === 'you' && <><p>{line.text}</p><small><strong>Edited by you</strong></small></>}
         {line.from === 'open' && <><p className="tbc">To be confirmed</p><small>{line.note}</small></>}
       </div>

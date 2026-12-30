@@ -16,7 +16,7 @@ export function App() {
   const [active, setActive] = useState<string | null>(null);
   const [saved, setSaved] = useState(true);
   const [letterOpen, setLetterOpen] = useState(false);
-  const analysis = useMemo(() => (session.message === null ? null : analyse(session.message)), [session.message]);
+  const analysis = useMemo(() => (session.message === null ? null : analyse(session.message, session.answers)), [session.message, session.answers]);
   const clearing = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
@@ -57,7 +57,8 @@ export function App() {
       </header>
 
       {!analysis || !c ? (
-        <Paste draft={session.draft} onDraft={(text) => dispatch({ type: 'draft', text })} onRead={(text) => dispatch({ type: 'read', text })} saved={saved} />
+        <Paste draft={session.draft} onDraft={(text) => dispatch({ type: 'draft', text })} onRead={(text) => dispatch({ type: 'read', text })} saved={saved}
+          hasWork={Object.keys(session.edits).length + session.answers.length + Object.keys(session.notes).length > 0} />
       ) : (
         <main className={`desk show-${session.tab}`}>
           <section className="results" aria-labelledby="summary">
@@ -84,18 +85,19 @@ export function App() {
 
           <div className="panel">
             {session.tab === 'review' && (
-              <Review analysis={analysis} edits={session.edits} active={active} onPick={(id) => pick(id, 'review')} onTab={(tab) => dispatch({ type: 'tab', tab })} />
+              <Review analysis={analysis} edits={session.edits} active={active} onPick={(id) => pick(id, 'review')} onTab={(tab) => dispatch({ type: 'tab', tab })}
+                onEdit={(id, text) => dispatch({ type: 'edit', id, text })} />
             )}
-            {session.tab === 'brief' && <Brief analysis={analysis} edits={session.edits} onEdit={(id, text) => dispatch({ type: 'edit', id, text })} />}
+            {session.tab === 'brief' && <Brief analysis={analysis} edits={session.edits} notes={session.notes} dispatch={dispatch} />}
             {session.tab === 'checklist' && <Checklist analysis={analysis} ticked={session.ticked} onTick={(id) => dispatch({ type: 'tick', id })} />}
-            {session.tab === 'questions' && <Questions analysis={analysis} edits={session.edits} />}
+            {session.tab === 'questions' && <Questions analysis={analysis} session={session} dispatch={dispatch} />}
           </div>
         </main>
       )}
 
       <dialog ref={clearing} className="dialog" aria-labelledby="clear-title">
         <h2 id="clear-title">Clear everything?</h2>
-        <p>This removes the message, your edits and your ticks from this browser. It can’t be undone.</p>
+        <p>This removes the message, the client’s answers, your edits and your ticks from this browser. It can’t be undone.</p>
         <div className="row">
           <button className="primary" onClick={() => { clearing.current?.close(); setActive(null); dispatch({ type: 'clear' }); }}>Clear everything</button>
           <button className="secondary" autoFocus onClick={() => clearing.current?.close()}>Keep my work</button>

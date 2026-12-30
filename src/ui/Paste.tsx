@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import { SAMPLES } from '../engine/samples';
 
-type Props = { draft: string; onDraft: (t: string) => void; onRead: (t: string) => void; saved: boolean };
+type Props = { draft: string; onDraft: (t: string) => void; onRead: (t: string) => void; saved: boolean; hasWork: boolean };
 
-export function Paste({ draft, onDraft, onRead, saved }: Props) {
+export function Paste({ draft, onDraft, onRead, saved, hasWork }: Props) {
   const [empty, setEmpty] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const hasText = draft.trim().length > 0;
@@ -39,6 +39,7 @@ export function Paste({ draft, onDraft, onRead, saved }: Props) {
           onChange={(e) => { setEmpty(false); onDraft(e.target.value); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(); }}
         />
+        {hasWork && <p className="kept">Your edits and the client’s answers are kept. For a different client, use Clear everything first.</p>}
         <div className="compose-foot">
           <button className="primary" type="submit">Read the message</button>
           <p id="compose-note" role="status" className={empty && !hasText ? 't-missing' : undefined}>

@@ -12,6 +12,7 @@ export function Letter({ analysis, edits, active, onPick }: Props) {
   // Outer phrases first, so a phrase inside another can be drawn inside it.
   const sorted = [...analysis.findings].sort((a, b) => a.evidence.start - b.evidence.start || b.evidence.end - a.evidence.end);
   let order = 0;
+  const settled = new Set(analysis.decisions.filter((d) => d.label === 'confirmed' || filledIn(edits, d.id)).flatMap((d) => d.replaced.map((f) => f.id)));
 
   // React writes every slice as text, so pasted HTML is shown and never run.
   const draw = (from: number, to: number, inside: Finding[]): ReactNode[] => {
@@ -28,8 +29,8 @@ export function Letter({ analysis, edits, active, onPick }: Props) {
       out.push(
         <span
           key={f.id} data-phrase={f.id} role="button" tabIndex={0} style={style}
-          className={`mark ${f.label}${f.label === 'confirmed' && f.ruledOut ? ' out' : ''}${active === f.id ? ' active' : ''}`}
-          aria-label={`${f.evidence.quote}: ${describe(f)}`} aria-pressed={active === f.id}
+          className={`mark ${f.label}${f.label === 'confirmed' && f.ruledOut ? ' out' : ''}${settled.has(f.id) ? ' settled' : ''}${active === f.id ? ' active' : ''}`}
+          aria-label={`${f.evidence.quote}: ${settled.has(f.id) ? 'settled by an answer' : describe(f)}`} aria-pressed={active === f.id}
           onClick={(e) => { e.stopPropagation(); if (!getSelection()?.toString()) onPick(f.id); }}
           onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onPick(f.id); } }}
         >
@@ -43,7 +44,7 @@ export function Letter({ analysis, edits, active, onPick }: Props) {
     return out;
   };
 
-  const missing = analysis.decisions.filter((d) => d.label === 'missing' && d.findings.length === 0 && !filledIn(edits, d.id));
+  const missing = analysis.decisions.filter((d) => d.label === 'missing' && d.findings.length + d.replaced.length === 0 && !filledIn(edits, d.id));
 
   return (
     <article className="sheet letter">

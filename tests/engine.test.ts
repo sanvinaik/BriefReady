@@ -25,7 +25,7 @@ describe('the bakery message from the plan', () => {
     ]);
   });
   it('asks about features, budget and branding first', () => {
-    expect(questions(a, {}).slice(0, 3).map((q) => q.decision)).toEqual(['features', 'budget', 'branding']);
+    expect(questions(a, {}).slice(0, 3).map((q) => q.kind === 'decision' && q.decision)).toEqual(['features', 'budget', 'branding']);
   });
   it('keeps the blog off the checklist', () => {
     expect(checklist(a).map((f) => f.evidence.quote)).toEqual(['5-page website', 'Priya will send the photos', 'by 15 January']);
@@ -131,7 +131,7 @@ it('keeps your edits apart from the client’s words', () => {
   expect(count(a, edits)).toEqual({ confirmed: 3, unclear: 2, missing: 7, edited: 1 });
   expect(brief(a, edits).find((l) => l.id === 'hosting')).toMatchObject({ from: 'you' });
   expect(checklist(a)).toHaveLength(3);
-  expect(questions(a, edits).some((q) => q.decision === 'hosting')).toBe(false);
+  expect(questions(a, edits).some((q) => q.kind === 'decision' && q.decision === 'hosting')).toBe(false);
 });
 
 describe('any text at all', () => {

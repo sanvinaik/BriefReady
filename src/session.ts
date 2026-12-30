@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { DECISIONS, type DecisionId } from './engine/types';
+import { FORMATS, type Format } from './engine/messages';
+import { DECISIONS, type Answer, type DecisionId } from './engine/types';
 
 // Zod's compiled mode uses eval, which the page's security policy forbids.
 z.config({ jitless: true });
@@ -15,10 +16,19 @@ const Session = z.object({
   edits: z.partialRecord(z.enum(ids), z.string()),
   ticked: z.array(z.string()),
   tab: z.enum(TABS),
+  answers: z
+    .array(z.object({
+      id: z.string(), decision: z.enum(ids), question: z.string(), about: z.string().optional(), yesNo: z.boolean().optional(), text: z.string(),
+    }))
+    .default([]),
+  notes: z.record(z.string(), z.string()).default({}),
+  format: z.enum(FORMATS).default('chat'),
+  /** The user's rewording of a message, kept only while the message it was based on still applies. */
+  rewording: z.partialRecord(z.enum(FORMATS), z.object({ base: z.string(), text: z.string() })).default({}),
 });
 export type Session = z.infer<typeof Session>;
 
-export const EMPTY: Session = { draft: '', message: null, edits: {}, ticked: [], tab: 'review' };
+export const EMPTY: Session = { draft: '', message: null, edits: {}, ticked: [], tab: 'review', answers: [], notes: {}, format: 'chat', rewording: {} };
 const KEY = 'briefready.session.v1';
 
 /**
@@ -51,6 +61,11 @@ export type Action =
   | { type: 'tab'; tab: Tab }
   | { type: 'edit'; id: DecisionId; text: string }
   | { type: 'tick'; id: string }
+  | { type: 'answer'; answer: Omit<Answer, 'id'> }
+  | { type: 'unanswer'; id: string }
+  | { type: 'note'; id: string; text: string }
+  | { type: 'format'; format: Format }
+  | { type: 'reword'; base: string; text: string }
   | { type: 'clear' };
 
 export function reduce(s: Session, a: Action): Session {
@@ -67,6 +82,24 @@ export function reduce(s: Session, a: Action): Session {
     }
     case 'tick':
       return { ...s, ticked: s.ticked.includes(a.id) ? s.ticked.filter((x) => x !== a.id) : [...s.ticked, a.id] };
+    case 'answer': {
+      const id = String(Math.max(0, ...s.answers.map((x) => Number(x.id) || 0)) + 1);
+      return { ...s, answers: [...s.answers, { ...a.answer, id }] };
+    }
+    case 'unanswer': return { ...s, answers: s.answers.filter((x) => x.id !== a.id) };
+    case 'note': {
+      const notes = { ...s.notes };
+      if (a.text.trim()) notes[a.id] = a.text.trim();
+      else delete notes[a.id];
+      return { ...s, notes };
+    }
+    case 'format': return { ...s, format: a.format };
+    case 'reword': {
+      const rewording = { ...s.rewording };
+      if (a.text === a.base) delete rewording[s.format];
+      else rewording[s.format] = { base: a.base, text: a.text };
+      return { ...s, rewording };
+    }
     case 'clear': return EMPTY;
   }
 }

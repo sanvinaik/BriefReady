@@ -31,7 +31,9 @@ export type ReasonCode =
   | 'weak-refusal'
   | 'conflict'
   | 'other-subject'
-  | 'incomplete';
+  | 'incomplete'
+  | 'changed'
+  | 'unread';
 
 /**
  * A confirmed finding has nowhere to put text written by the tool.
@@ -47,15 +49,26 @@ export type DecisionState = {
   name: string;
   label: Label;
   findings: Finding[];
+  /** What the client said before an answer took its place. */
+  replaced: Finding[];
 };
 
-export type Question = { decision: DecisionId; text: string; why: string };
+/**
+ * `about` is the feature a question asks about; `yesNo` means a plain "yes" or "no" answers it.
+ */
+export type Question = { decision: DecisionId; text: string; why: string; about?: string; yesNo?: boolean };
+
+/** A reply the client gave to one question. It's read by the same rules as the message. */
+export type Answer = { id: string; decision: DecisionId; question: string; about?: string; yesNo?: boolean; text: string };
 
 export type Source = { id: string; text: string };
 
 export type Analysis = {
   source: Source;
   readable: boolean;
+  /** Everything found in the message itself, whatever the answers say. */
   findings: Finding[];
+  sentences: { start: number; end: number; used: boolean }[];
+  answers: Answer[];
   decisions: DecisionState[];
 };

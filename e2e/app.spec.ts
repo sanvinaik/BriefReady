@@ -42,9 +42,9 @@ test('paste to copy, and a refresh loses nothing', async ({ page, context }) => 
   expect(copied).toContain('Deadline: “by 15 January” (from the client)');
   expect(copied).toContain('Budget: Agreed on the phone (added by us)');
   await tab(page, 'Questions');
-  await page.getByRole('button', { name: 'Copy questions' }).click();
+  await page.getByRole('button', { name: 'Copy message' }).click();
   await expect(page.getByText('Copied')).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^1\. /);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^Hi! [\s\S]*\n1\. /);
   expect(problems).toEqual([]);
 });
 
@@ -78,13 +78,69 @@ test('empty box, blocked copying, damaged save and clearing', async ({ page }) =
   await expect(page.getByText('There’s nothing to read yet')).toBeVisible();
   await page.getByRole('button', { name: /A bakery/ }).click();
   await tab(page, 'Questions');
-  await page.getByRole('button', { name: 'Copy questions' }).click();
+  await page.getByRole('button', { name: 'Copy message' }).click();
   await expect(page.getByLabel('Text to copy')).toBeVisible();
-  await page.getByRole('button', { name: 'Done' }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Clear everything' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Clear everything' }).click();
   await expect(page.getByLabel('Your client’s message')).toHaveValue('');
   expect(await page.evaluate(() => localStorage.length)).toBe(0);
+});
+
+const reply = async (page: Page, question: string | RegExp, text: string) => {
+  await page.getByRole('button', { name: question }).click();
+  await page.getByLabel('What they said').fill(text);
+  await page.getByRole('button', { name: /Check their answer|Save their reply/ }).click();
+};
+
+test('three clear answers fill three fields, "maybe in March" doesn’t, and a refresh loses nothing', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Your client’s message').fill('We need a 5-page website for our bakery.');
+  await page.getByRole('button', { name: 'Read the message' }).click();
+  await tab(page, 'Questions');
+  await reply(page, /answer to “When does/, 'maybe in March');
+  await expect(page.getByText('the question stays open')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('1 of 13 decisions confirmed');
+  await reply(page, /answer to “You said “maybe in March”/, '15 March');
+  await reply(page, /answer to “What budget/, '₹40,000');
+  await reply(page, /answer to “Do you already have a domain/, 'Yes');
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('4 of 13 decisions confirmed');
+  await tab(page, 'Brief');
+  await expect(page.getByText('Answer to “What budget have you set aside for this?”')).toBeVisible();
+  await tab(page, 'Questions');
+  await page.getByRole('button', { name: 'Remove the answer “Yes”' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('3 of 13 decisions confirmed');
+});
+
+test('follow-ups, formats and rewording', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /yoga/ }).click();
+  await tab(page, 'Questions');
+  await reply(page, /answer to “What can people book/, 'Classes, and Meera');
+  await tab(page, 'Brief');
+  await expect(page.getByText('Classes, and Meera')).toBeVisible();
+  await tab(page, 'Questions');
+  const box = page.getByLabel('Message to send');
+  await page.getByRole('radio', { name: 'Email' }).check();
+  await expect(box).toHaveValue(/^Subject: /);
+  await box.fill('My own words');
+  await page.getByRole('radio', { name: 'Plain list' }).check();
+  await expect(box).toHaveValue(/^1\. /);
+  await page.reload();
+  await page.getByRole('radio', { name: 'Email' }).check();
+  await expect(box).toHaveValue('My own words');
+  await page.getByRole('button', { name: 'Undo my changes' }).click();
+  await expect(box).toHaveValue(/^Subject: /);
+});
+
+test('an unused sentence can be added to a field', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel('Your client’s message').fill('We need a blog. Our gran drew the logo in 1962.');
+  await page.getByRole('button', { name: 'Read the message' }).click();
+  await page.getByLabel(/Add “Our gran/).selectOption('Branding');
+  await expect(page.getByText('In Branding', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('1 filled in by you');
 });
 
 for (const [size, width] of [['laptop', 1280], ['phone', 375]] as const) {
@@ -93,7 +149,10 @@ for (const [size, width] of [['laptop', 1280], ['phone', 375]] as const) {
     await page.goto('/');
     await accessible(page);
     await page.getByRole('button', { name: /yoga/ }).click();
-    for (const name of ['Review', 'Brief', 'Checklist', 'Questions']) {
+    await tab(page, 'Questions');
+    await reply(page, /answer to “Can you share/, 'not sure');
+    await page.getByRole('button', { name: /answer to “What should happen/ }).click();
+    for (const name of ['Questions', 'Review', 'Brief', 'Checklist']) {
       await tab(page, name);
       await accessible(page);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

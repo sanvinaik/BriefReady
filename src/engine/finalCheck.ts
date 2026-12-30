@@ -8,9 +8,14 @@ export type Candidate = {
   sentence: Sentence;
   reason?: ReasonCode;
   partial?: true;
+  /** A plain "no" to "should that be part of this project?" */
+  refusal?: true;
   value?: string;
   context: ContextOptions;
 };
+
+export const findingId = (decision: DecisionId, e: Evidence) =>
+  `${e.sourceId === 'message' ? '' : `${e.sourceId}/`}${decision}:${e.start}:${e.end}`;
 
 export const quoteMatches = (source: Source, e: Evidence) =>
   e.sourceId === source.id &&
@@ -30,7 +35,7 @@ export const quoteMatches = (source: Source, e: Evidence) =>
 export function finalCheck(source: Source, c: Candidate): Finding | null {
   if (!quoteMatches(source, c.evidence)) return null;
   const base = {
-    id: `${c.decision}:${c.evidence.start}:${c.evidence.end}`,
+    id: findingId(c.decision, c.evidence),
     decision: c.decision,
     topic: c.topic,
     evidence: c.evidence,
@@ -45,5 +50,6 @@ export function finalCheck(source: Source, c: Candidate): Finding | null {
       ? { ...base, label: 'confirmed', ruledOut: true }
       : { ...base, label: 'unclear', reason: 'weak-refusal' };
   }
+  if (c.refusal) return { ...base, label: 'confirmed', ruledOut: true };
   return { ...base, label: 'confirmed', ...(c.partial && { partial: true }) };
 }

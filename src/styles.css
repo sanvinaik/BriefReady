@@ -1,7 +1,7 @@
 /* One rule runs through the type: the serif is only ever the client's words.
    Everything the app or the user wrote is in the sans. */
 :root {
-  --desk: #e3e9ea;
+  --desk: #fffdf8;
   --desk-line: #bfcacc;
   --sheet: #fefefc;
   --ink: #1d2530;
@@ -163,7 +163,47 @@ small { font-size: .875rem; color: var(--soft); }
 .asks { counter-reset: ask; margin-bottom: 1.5rem; }
 .asks li { position: relative; counter-increment: ask; padding: .8rem 0 .8rem 2.25rem; border-top: 1px solid var(--desk-line); }
 .asks li::before { content: counter(ask); position: absolute; left: 0; font-weight: 650; font-size: 1.1rem; }
-.asks p { font-size: 1.1rem; font-weight: 500; overflow-wrap: anywhere; }
+.asks li > p { font-size: 1.1rem; font-weight: 500; overflow-wrap: anywhere; }
+
+/* Answers, unused sentences and message formats */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.words .mark.settled { border-style: dotted; border-width: 1.5px; }
+.quote .asked { display: block; margin-left: 0; }
+.quote.before { font-size: 1rem; color: var(--soft); }
+.quote.before small { margin: 0; }
+.kept { margin-top: 1rem; font-size: .9rem; color: var(--soft); }
+.section-title { font-size: 1.2rem; font-weight: 650; }
+.outcome { font-weight: 600; }
+.outcome:not(:empty) { margin-bottom: 1.25rem; }
+.unused { margin-top: .75rem; }
+.unused li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; align-items: center; padding: .6rem 0; border-top: 1px solid var(--desk-line); }
+.unused .client { overflow-wrap: anywhere; }
+.unused select { min-height: 36px; max-width: 9rem; padding: .25rem .4rem; border: 1.5px solid var(--soft); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: .925rem; }
+.formats { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 1rem; padding: 0; border: 0; }
+.formats legend { float: left; margin-right: .5rem; padding: 0; color: var(--soft); }
+.formats label { position: relative; cursor: pointer; }
+.formats input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.formats span { display: block; padding: .4rem .9rem; border: 1.5px solid var(--desk-line); border-radius: 6px; font-weight: 500; }
+.formats label:hover span { border-color: var(--soft); }
+.formats input:checked + span { border-color: var(--ink); background: var(--ink); color: #fff; }
+.formats input:focus-visible + span { outline: 3px solid #2f6fd0; outline-offset: 3px; }
+.message, .asks textarea { display: block; width: 100%; padding: .9rem 1rem; border: 1.5px solid var(--soft); border-radius: 6px; background: #fff; line-height: 1.55; resize: vertical; }
+.message { field-sizing: content; }
+.message + .bar { margin: 1rem 0 2.5rem; }
+.section-title + .lede { margin: .25rem 0 1rem; }
+.asks .add { display: block; margin-top: .25rem; }
+.asks form { margin-top: .75rem; }
+.asks label { display: block; margin-bottom: .35rem; font-size: .925rem; color: var(--soft); }
+.asks textarea { padding: .6rem .75rem; }
+.asks .row { margin-top: .6rem; }
+.answered { margin-top: 2.5rem; }
+.answered ul { margin-top: .75rem; }
+.answered li, .excluded .more { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; align-items: baseline; }
+.answered li { padding: .8rem 0; border-top: 1px solid var(--desk-line); }
+.answered .client { font-size: 1.125rem; overflow-wrap: anywhere; }
+.excluded .more strong { font-weight: 500; }
+.excluded .more p { margin: 0; }
+.excluded + .excluded { margin-top: 1.5rem; }
 
 .dialog { width: min(30rem, calc(100vw - 2rem)); padding: 1.75rem; border: 0; border-radius: 8px; color: var(--ink); box-shadow: 0 24px 60px -20px #1d253080; }
 .dialog::backdrop { background: #1d253080; }
