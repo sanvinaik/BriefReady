@@ -4,6 +4,7 @@ import { guessCheck, RESULTS, SAMPLE_DRAFT, type Claim } from '../engine/guess';
 import { SAMPLES } from '../engine/samples';
 import type { Analysis } from '../engine/types';
 import type { Action } from '../session';
+import { move } from './move';
 
 type Props = { analysis: Analysis; proposal: string; dispatch: Dispatch<Action> };
 const nameOf = (r: Claim['result']) => RESULTS.find((x) => x.id === r)!.name;
@@ -15,7 +16,7 @@ export function Guess({ analysis, proposal, dispatch }: Props) {
 
   if (editing) {
     return (
-      <form className="guess" onSubmit={(e) => { e.preventDefault(); if (proposal.trim()) setEditing(false); }}>
+      <form className="guess" onSubmit={(e) => { e.preventDefault(); if (proposal.trim()) move('update', () => setEditing(false)); }}>
         <h2 className="section-title">Did you promise something they never asked for?</h2>
         <p className="lede">Paste your reply or proposal before you send it. Each claim is checked against the client’s words.</p>
         <label htmlFor="proposal">Your draft</label>
@@ -23,7 +24,7 @@ export function Guess({ analysis, proposal, dispatch }: Props) {
         <div className="bar">
           <button className="primary" type="submit" disabled={!proposal.trim()}>Check my draft</button>
           {!proposal.trim() && analysis.source.text === SAMPLES[0]!.text && (
-            <button className="quiet" type="button" onClick={() => { dispatch({ type: 'proposal', text: SAMPLE_DRAFT }); setEditing(false); }}>Try a sample draft</button>
+            <button className="quiet" type="button" onClick={() => move('update', () => { dispatch({ type: 'proposal', text: SAMPLE_DRAFT }); setEditing(false); })}>Try a sample draft</button>
           )}
         </div>
       </form>
@@ -47,7 +48,7 @@ export function Guess({ analysis, proposal, dispatch }: Props) {
         })}
         {proposal.slice(at)}
       </div>
-      <button className="secondary" onClick={() => setEditing(true)}>Edit the draft</button>
+      <button className="secondary" onClick={() => move('update', () => setEditing(true))}>Edit the draft</button>
       {RESULTS.map(({ id, name }) => {
         const group = claims.filter((c) => c.result === id);
         if (group.length === 0) return null;

@@ -26,7 +26,7 @@ test('paste to copy, and a refresh loses nothing', async ({ page, context }) => 
   await tab(page, 'Brief');
   await page.getByRole('button', { name: 'Fill in Budget' }).click();
   await page.getByLabel('Budget').fill('Agreed on the phone');
-  await page.getByRole('button', { name: 'Save' }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Edited by you')).toBeVisible();
   await tab(page, 'Checklist');
   await page.getByRole('checkbox').first().check();
@@ -156,12 +156,17 @@ for (const [size, width] of [['laptop', 1280], ['phone', 375]] as const) {
     await reply(page, /answer to “Can you share/, 'not sure');
     await page.getByRole('button', { name: /answer to “What should happen/ }).click();
     await page.getByRole('button', { name: 'Make the link' }).click();
-    for (const name of ['Questions', 'Review', 'Brief', 'Checklist', 'Guess check']) {
+    for (const name of ['Questions', 'Review', 'Brief', 'Checklist', 'Guess check', 'Changes']) {
       await tab(page, name);
       if (name === 'Review') await page.getByRole('button', { name: '“No blog”' }).click();
       if (name === 'Guess check') {
         await page.getByLabel('Your draft').fill('We will build 9 pages and a blog in two weeks, with a contact form.');
         await page.getByRole('button', { name: 'Check my draft' }).click();
+      }
+      if (name === 'Brief') await page.getByRole('button', { name: 'Make the approval link' }).click();
+      if (name === 'Changes') {
+        await page.getByLabel('Their new message').fill('We need 9 pages now, and a shop. No contact form. Could we add a blog?');
+        await page.getByRole('button', { name: 'See what changed' }).click();
       }
       await accessible(page);
       await fits();
@@ -355,4 +360,101 @@ test('AI only suggests exact quotes, and they count as the user’s edit', async
   await expect(h1).toContainText('1 of 13 decisions confirmed 0 unclear, 11 missing, 1 filled in by you');
   await page.reload();
   await expect(box).toBeChecked();
+});
+
+test('a later message shows what changed, then joins the brief as a question', async ({ page }) => {
+  await bakery(page);
+  await tab(page, 'Changes');
+  await page.getByRole('button', { name: 'Try a sample message' }).click();
+  await expect(page.getByRole('heading', { name: '3 things are different' })).toBeVisible();
+  await expect(page.locator('.effect.changed li')).toContainText('“8 pages”');
+  await expect(page.locator('.effect.changed .before')).toContainText('“5-page website”');
+  const h1 = page.getByRole('heading', { level: 1 });
+  await expect(h1).toContainText('2 of 13');
+  await page.reload();
+  await page.getByRole('button', { name: 'Add it to the brief' }).click();
+  await expect(page.getByText('“5-page website” and “8 pages” don’t agree')).toBeVisible();
+  await expect(page.locator('.words')).toContainText('Hi again!');
+  await tab(page, 'Changes');
+  await expect(page.getByLabel('Their new message')).toHaveValue('');
+});
+
+test('a chat export keeps only the client, and other files are refused', async ({ page }) => {
+  await page.goto('/');
+  const file = page.locator('input[type=file]');
+  await file.setInputFiles({ name: 'plan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF') });
+  await expect(page.getByText('That kind of file can’t be read')).toBeVisible();
+  await file.setInputFiles({ name: 'chat.txt', mimeType: 'text/plain', buffer: Buffer.from('12/03/26, 2:02 pm - Priya: We need 5 pages\n12/03/26, 2:03 pm - Sam: Do you want a blog?\n12/03/26, 2:05 pm - Priya: We need it by 15 January') });
+  await expect(page.getByText('That kind of file can’t be read')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Priya', exact: true }).click();
+  await expect(page.getByLabel('Your client’s message')).toHaveValue('We need 5 pages\nWe need it by 15 January');
+  await expect(page.locator('.so-far')).toContainText('2 clear');
+});
+
+test('the client approves one version, and a change undoes it', async ({ page }) => {
+  const problems: string[] = [];
+  page.context().on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+  await bakery(page);
+  await tab(page, 'Brief');
+  await page.getByRole('button', { name: 'Make the approval link' }).click();
+  const href = (await page.getByRole('link', { name: 'See what they’ll see' }).getAttribute('href'))!;
+  const phone = await page.context().newPage();
+  await phone.setViewportSize({ width: 375, height: 800 });
+  await phone.goto(href);
+  await expect(phone.getByText('“5-page website”')).toBeVisible();
+  await phone.getByRole('radio', { name: 'Change something' }).check();
+  await expect(phone.getByRole('link', { name: 'Send on WhatsApp' })).toHaveCount(0);
+  await phone.getByLabel('What should change?').fill('Make it 6 pages');
+  await accessible(phone);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await phone.getByRole('radio', { name: 'Yes, it’s right' }).check();
+  const sent = decodeURIComponent((await phone.getByRole('link', { name: 'Send on WhatsApp' }).getAttribute('href'))!.split('text=')[1]!);
+  await phone.close();
+
+  await page.getByLabel('Paste the message they sent back').fill('Looks good');
+  await page.getByRole('button', { name: 'Check their approval' }).click();
+  await expect(page.getByText('There’s no approval code')).toBeVisible();
+  await page.getByLabel('Paste the message they sent back').fill(sent);
+  await page.getByRole('button', { name: 'Check their approval' }).click();
+  await expect(page.locator('.stamp')).toContainText('Approved by client');
+  await page.reload();
+  await expect(page.locator('.stamp')).toBeVisible();
+  await page.getByRole('button', { name: 'Fill in Budget' }).click();
+  await page.getByLabel('Budget').fill('₹45,000');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.locator('.stamp')).toHaveCount(0);
+  await expect(page.getByText('The brief has changed since your client approved it')).toBeVisible();
+
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByRole('heading', { level: 1, name: 'Website brief' })).toBeVisible();
+  for (const hidden of ['.top', '.side', '.tabs', '.approve']) await expect(page.locator(hidden)).toBeHidden();
+  expect(problems).toEqual([]);
+});
+
+test('moving around animates, and quick clicks still land on the right screen', async ({ page }) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  await bakery(page);
+  await expect(page.getByRole('navigation')).toBeVisible();
+  await expect(page.locator('html')).not.toHaveAttribute('data-move');
+  const moving = await page.evaluate(async () => {
+    const buttons = [...document.querySelectorAll<HTMLElement>('.tabs button')];
+    buttons[2]!.click();
+    const kind = document.documentElement.dataset.move;
+    const sliding = () => document.getAnimations().some((a) => (a.effect as KeyframeEffect).pseudoElement?.includes('(panel)'));
+    const end = performance.now() + 3000;
+    while (!sliding() && performance.now() < end) await new Promise((r) => requestAnimationFrame(r));
+    const panel = sliding();
+    for (const b of [1, 4, 0, 3]) buttons[b]!.click();
+    return { kind, panel };
+  });
+  expect(moving).toEqual({ kind: 'next', panel: true });
+  await expect(page.getByRole('navigation').locator('[aria-current]')).toHaveText('Checklist');
+  await expect(page.locator('html')).not.toHaveAttribute('data-move');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await page.evaluate(() => {
+    document.querySelector<HTMLElement>('.tabs button')!.click();
+    return [document.documentElement.dataset.move, document.querySelector('.tabs [aria-current]')!.textContent];
+  })).toEqual([undefined, 'Review']);
+  expect(problems).toEqual([]);
 });

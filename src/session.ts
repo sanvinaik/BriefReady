@@ -7,7 +7,7 @@ import type { TapQuestion } from './share';
 // Zod's compiled mode uses eval, which the page's security policy forbids.
 z.config({ jitless: true });
 
-export const TABS = ['review', 'questions', 'brief', 'checklist', 'guess'] as const;
+export const TABS = ['review', 'questions', 'brief', 'checklist', 'guess', 'changes'] as const;
 export type Tab = (typeof TABS)[number];
 
 const ids = DECISIONS.map((d) => d.id) as [DecisionId, ...DecisionId[]];
@@ -42,13 +42,18 @@ const Session = z.object({
   received: z.array(z.string()).default([]),
   /** The user's own draft, for Guess Check. */
   proposal: z.string().default(''),
+  /** A later message from the client, not part of the brief until it's added. */
+  later: z.string().default(''),
+  /** Versions of the brief sent for approval, and the one the client approved. */
+  sheets: z.array(z.string()).default([]),
+  approval: z.object({ tag: z.string(), on: z.number() }).nullable().default(null),
 });
 export type Session = z.infer<typeof Session>;
 export const readSession = (data: unknown): Session | null => Session.safeParse(data).data ?? null;
 
 export const EMPTY: Session = {
   draft: '', message: null, edits: {}, ticked: [], tab: 'review', answers: [], notes: {}, format: 'chat', rewording: {},
-  editing: false, picks: [], fromClient: [], sent: [], received: [], proposal: '',
+  editing: false, picks: [], fromClient: [], sent: [], received: [], proposal: '', later: '', sheets: [], approval: null,
 };
 
 /** Has the user done anything here that would be lost? */
@@ -70,7 +75,11 @@ export type Action =
   | { type: 'reword'; base: string; text: string }
   | { type: 'sent'; tag: string; questions: TapQuestion[] }
   | { type: 'reply'; code: string; answers: Omit<Answer, 'id'>[]; picks: Omit<Pick, 'id'>[]; notes: Record<string, string> }
-  | { type: 'proposal'; text: string };
+  | { type: 'proposal'; text: string }
+  | { type: 'later'; text: string }
+  | { type: 'add-later'; topics: string[] }
+  | { type: 'sheet'; tag: string }
+  | { type: 'approve'; tag: string; on: number };
 
 const nextId = (list: { id: string }[]) => Math.max(0, ...list.map((x) => Number(x.id) || 0)) + 1;
 
@@ -120,5 +129,16 @@ export function reduce(s: Session, a: Action): Session {
       };
     }
     case 'proposal': return { ...s, proposal: a.text };
+    case 'later': return { ...s, later: a.text };
+    // Both messages are read together, so "5 pages" and "8 pages" becomes a question, not a silent change.
+    case 'add-later': {
+      if (s.message === null || !s.later.trim()) return s;
+      const message = `${s.message.trimEnd()}\n\n${s.later.trim()}`;
+      // Newer words about the same feature replace an old tap.
+      const picks = s.picks.filter((p) => !(p.about && a.topics.includes(p.about)));
+      return { ...s, message, draft: message, later: '', picks, tab: 'review' };
+    }
+    case 'sheet': return { ...s, sheets: [...s.sheets.filter((x) => x !== a.tag), a.tag].slice(-50) };
+    case 'approve': return { ...s, approval: { tag: a.tag, on: a.on } };
   }
 }

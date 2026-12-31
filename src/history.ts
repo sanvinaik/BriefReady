@@ -75,7 +75,7 @@ export function rewrite(b: Saved): boolean {
 }
 
 /** Links and replies stay with the original, or a reply could belong to both. */
-export const copy = (b: Saved): Saved => ({ ...blank({ ...b.session, sent: [], received: [] }), name: `${title(b)} (copy)` });
+export const copy = (b: Saved): Saved => ({ ...blank({ ...b.session, sent: [], received: [], sheets: [], approval: null }), name: `${title(b)} (copy)` });
 
 export function remove(key: string) {
   try {

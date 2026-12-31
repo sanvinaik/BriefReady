@@ -12,8 +12,8 @@ export type Claim = Span & { quote: string; topic: string; result: Result; suppo
 
 type Kind = 'pages' | 'page' | 'feature' | 'date' | 'duration' | 'price' | 'device' | 'language' | 'service' | 'who' | 'domain' | 'other';
 /** `key` is the value once the wording is taken out: "five pages" and "5-page website" are both 5. */
-type Mention = Span & { kind: Kind; key: string; topic: string };
-type Item = { kind: Kind; key: string; says: 'yes' | 'no' | 'unsure'; support: Support; aside?: boolean };
+export type Mention = Span & { kind: Kind; key: string; topic: string };
+export type Item = { kind: Kind; key: string; says: 'yes' | 'no' | 'unsure'; support: Support; aside?: boolean };
 
 /** The client can only mean one of these, so a second value contradicts the first. */
 const ONE_VALUE: Kind[] = ['pages', 'date', 'price', 'domain'];
@@ -94,7 +94,7 @@ const READERS: Reader[] = [
 
 const overlaps = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
 
-function mentionsIn(text: string, by: 'client' | 'maker'): Mention[] {
+export function mentionsIn(text: string, by: 'client' | 'maker'): Mention[] {
   const found: Mention[] = [];
   const add = (r: Reader, start: number, quote: string) => {
     const span = { start, end: start + quote.length };
@@ -118,7 +118,7 @@ function mentionsIn(text: string, by: 'client' | 'maker'): Mention[] {
 const says = (f: Finding): Item['says'] => (f.label === 'unclear' ? 'unsure' : f.ruledOut ? 'no' : 'yes');
 
 /** Everything the client has said, picked or taken back, reduced to values a claim can be compared with. */
-function clientItems(a: Analysis): Item[] {
+export function clientItems(a: Analysis): Item[] {
   const items: Item[] = [];
   const support = (f: Finding): Support => ({ quote: f.evidence.quote, ...(askedFor(a, f) && { asked: askedFor(a, f) }) });
   const current = a.decisions.flatMap((d) => d.findings);
@@ -193,7 +193,7 @@ function compareWho(key: string, items: Item[]): { result: Result; support?: Sup
   return match && !open ? { result: 'match', support: match.support } : { result: 'none' };
 }
 
-function compare(m: Mention, left: boolean, items: Item[]): { result: Result; support?: Support } {
+export function compare(m: Mention, left: boolean, items: Item[]): { result: Result; support?: Support } {
   if (m.kind === 'who') return compareWho(m.key, items);
   const kin = items.filter((i) => i.kind === m.kind);
   const same = kin.filter((i) => equal(m.kind, i.key, m.key));

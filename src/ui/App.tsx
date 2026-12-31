@@ -4,16 +4,18 @@ import { count } from '../engine/outputs';
 import * as history from '../history';
 import { hasWork, reduce, TABS, type Action, type Tab } from '../session';
 import { Brief } from './Brief';
+import { Changes } from './Changes';
 import { Checklist } from './Checklist';
 import { Guess } from './Guess';
 import { History } from './History';
 import { Letter } from './Letter';
+import { move } from './move';
 import { Paste } from './Paste';
 import { Questions } from './Questions';
 import { Review } from './Review';
 import { Site } from './Site';
 
-const TAB_NAMES: Record<Tab, string> = { review: 'Review', questions: 'Questions', brief: 'Brief', checklist: 'Checklist', guess: 'Guess check' };
+const TAB_NAMES: Record<Tab, string> = { review: 'Review', questions: 'Questions', brief: 'Brief', checklist: 'Checklist', guess: 'Guess check', changes: 'Changes' };
 
 type BriefAction = Action | { type: 'open'; brief: history.Saved };
 
@@ -63,7 +65,18 @@ export function App() {
     moved.current = true;
   }, [reading, current.id]);
 
-  const open = (brief: history.Saved) => { setActive(null); setSideOpen(false); dispatch({ type: 'open', brief }); };
+  const open = (brief: history.Saved) =>
+    move(brief.session.message === null ? 'home' : 'open', () => { setActive(null); setSideOpen(false); dispatch({ type: 'open', brief }); });
+  const go = (tab: Tab, after?: () => void) => {
+    if (tab === session.tab) return after?.();
+    move(TABS.indexOf(tab) > TABS.indexOf(session.tab) ? 'next' : 'back', () => dispatch({ type: 'tab', tab }), after);
+  };
+  // On a phone the tabs scroll sideways, so the open one may be out of sight.
+  useEffect(() => {
+    const row = document.querySelector('.tabs');
+    const on = row?.querySelector<HTMLElement>('[aria-current]');
+    if (row && on) row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+  }, [session.tab, reading]);
   /** The brief on screen is already saved, so moving on never overwrites it. */
   const start = (text?: string) => {
     const fresh = history.blank();
@@ -79,12 +92,11 @@ export function App() {
   const pick = (id: string, from: 'letter' | 'review') => {
     const next = active === id ? null : id;
     setActive(next);
-    if (from === 'letter' && session.tab !== 'review') dispatch({ type: 'tab', tab: 'review' });
-    if (next) {
-      requestAnimationFrame(() => {
-        document.querySelector(`[data-${from === 'letter' ? 'row' : 'phrase'}="${CSS.escape(next)}"]`)?.scrollIntoView({ block: 'nearest' });
-      });
-    }
+    const show = () => {
+      if (next) document.querySelector(`[data-${from === 'letter' ? 'row' : 'phrase'}="${CSS.escape(next)}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    if (from === 'letter' && session.tab !== 'review') go('review', show);
+    else requestAnimationFrame(show);
   };
 
   const c = analysis && count(analysis, session.edits);
@@ -97,7 +109,7 @@ export function App() {
         <div className="top-actions">
           {analysis && <button className="quiet" onClick={() => { toShelf.current = true; start(); }}>All briefs</button>}
           {!analysis && others.length > 0 && <button className="quiet" onClick={showShelf}>Your briefs</button>}
-          {analysis && <button className="quiet" onClick={() => { setActive(null); dispatch({ type: 'edit-message' }); }}>Edit message</button>}
+          {analysis && <button className="quiet" onClick={() => move('home', () => { setActive(null); dispatch({ type: 'edit-message' }); })}>Edit message</button>}
           {(!history.isBlank(current) || shelf.briefs.length + shelf.damaged.length > 0) && (
             <button className="quiet" onClick={() => clearing.current?.showModal()}>Clear everything</button>
           )}
@@ -107,8 +119,8 @@ export function App() {
       {!analysis || !c ? (
         <Paste
           key={current.id} draft={session.draft} saved={saved} editing={session.editing} hasWork={hasWork(session)}
-          onDraft={(text) => dispatch({ type: 'draft', text })} onRead={(text) => dispatch({ type: 'read', text })}
-          onSample={start} onKeep={() => dispatch({ type: 'keep-message' })} onKeepBoth={keepBoth}
+          onDraft={(text) => dispatch({ type: 'draft', text })} onRead={(text) => move('open', () => dispatch({ type: 'read', text }))}
+          onSample={start} onKeep={() => move('open', () => dispatch({ type: 'keep-message' }))} onKeepBoth={keepBoth}
         >
           <History
             briefs={others} damaged={shelf.damaged} onOpen={open}
@@ -121,12 +133,12 @@ export function App() {
         <main className={`desk show-${session.tab}`}>
           <section className="results" aria-labelledby="summary">
             <h1 id="summary" className="summary" ref={heading} tabIndex={-1}>
-              <span>{c.confirmed} of 13 decisions confirmed</span>{' '}
+              <span><b key={c.confirmed} className="tick">{c.confirmed}</b> of 13 decisions confirmed</span>{' '}
               <span>{rest}</span>
             </h1>
             <nav className="tabs" aria-label="Views">
               {TABS.map((t) => (
-                <button key={t} aria-current={session.tab === t ? 'page' : undefined} onClick={() => dispatch({ type: 'tab', tab: t })}>{TAB_NAMES[t]}</button>
+                <button key={t} aria-current={session.tab === t ? 'page' : undefined} onClick={() => go(t)}>{TAB_NAMES[t]}{session.tab === t && <i className="tab-line" />}</button>
               ))}
             </nav>
           </section>
@@ -142,7 +154,7 @@ export function App() {
 
           <div className="panel">
             {session.tab === 'review' && (
-              <Review analysis={analysis} edits={session.edits} active={active} onPick={(id) => pick(id, 'review')} onTab={(tab) => dispatch({ type: 'tab', tab })}
+              <Review analysis={analysis} edits={session.edits} active={active} onPick={(id) => pick(id, 'review')} onTab={go}
                 onEdit={(id, text) => dispatch({ type: 'edit', id, text })} />
             )}
             {session.tab === 'questions' && (
@@ -150,9 +162,10 @@ export function App() {
                 others={() => others.map((b) => ({ id: b.id, title: history.title(b), session: b.session }))}
                 onOpen={(id) => { const b = others.find((x) => x.id === id); if (b) open(b); }} />
             )}
-            {session.tab === 'brief' && <Brief analysis={analysis} edits={session.edits} notes={session.notes} fromClient={session.fromClient} dispatch={dispatch} />}
+            {session.tab === 'brief' && <Brief analysis={analysis} briefId={current.id} session={session} dispatch={dispatch} />}
             {session.tab === 'checklist' && <Checklist analysis={analysis} ticked={session.ticked} onTick={(id) => dispatch({ type: 'tick', id })} />}
             {session.tab === 'guess' && <Guess analysis={analysis} proposal={session.proposal} dispatch={dispatch} />}
+            {session.tab === 'changes' && <Changes analysis={analysis} later={session.later} dispatch={dispatch} />}
           </div>
         </main>
       )}

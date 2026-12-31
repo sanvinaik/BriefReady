@@ -2,7 +2,10 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { analyse } from '../engine/analyse';
 import { SAMPLES } from '../engine/samples';
 import type { Pick } from '../engine/types';
+import { LARGEST_FILE, readChat, readFile } from '../importFile';
 import { Site } from './Site';
+import { SoFar } from './SoFar';
+import { move } from './move';
 
 type Props = {
   draft: string; saved: boolean; editing: boolean; hasWork: boolean; children: ReactNode;
@@ -13,6 +16,22 @@ export function Paste({ draft, saved, editing, hasWork, children, onDraft, onRea
   const [empty, setEmpty] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
   const hasText = draft.trim().length > 0;
+  const file = useRef<HTMLInputElement>(null);
+  const [problem, setProblem] = useState('');
+  const [over, setOver] = useState(false);
+  const chat = useMemo(() => readChat(draft), [draft]);
+
+  const take = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      // Anything over the limit is refused by size, so there's no need to read all of it.
+      const r = readFile(f.name, new Uint8Array(await f.slice(0, LARGEST_FILE + 1).arrayBuffer()));
+      setProblem(r.ok ? '' : r.problem);
+      if (r.ok) { setEmpty(false); onDraft(r.text); }
+    } catch {
+      setProblem('That file couldn’t be opened. Try again, or paste the text.');
+    }
+  };
 
   const submit = () => {
     if (hasText) return onRead(draft);
@@ -37,15 +56,34 @@ export function Paste({ draft, saved, editing, hasWork, children, onDraft, onRea
         </figure>
       </div>
 
-      <form className="sheet compose" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <label htmlFor="message">Your client’s message</label>
+      <form
+        className={`sheet compose${over ? ' over' : ''}`} onSubmit={(e) => { e.preventDefault(); submit(); }}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false); }}
+        onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); void take(e.dataTransfer.files[0]); } setOver(false); }}
+      >
+        <div className="compose-head">
+          <label htmlFor="message">Your client’s message</label>
+          <button className="quiet" type="button" onClick={() => file.current?.click()}>Open a file</button>
+          <input ref={file} type="file" hidden accept=".txt,.md,.eml" onChange={(e) => { void take(e.target.files?.[0]); e.target.value = ''; }} />
+        </div>
         <textarea
           id="message" ref={box} value={draft} spellCheck={false}
           placeholder="Hi, we need a website for…"
           aria-invalid={empty && !hasText} aria-describedby="compose-note"
-          onChange={(e) => { setEmpty(false); onDraft(e.target.value); }}
+          onChange={(e) => { setEmpty(false); setProblem(''); onDraft(e.target.value); }}
           onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) submit(); }}
         />
+        <p role="alert" className="problem">{problem}</p>
+        {chat && (
+          <div className="chat" role="group" aria-label="Whose messages to keep">
+            <p><strong>This looks like a chat.</strong> Which one is your client? The dates and everyone else’s messages will be taken out.</p>
+            <div className="row wrap">
+              {chat.people.slice(0, 8).map((p) => <button key={p.name} type="button" className="secondary" onClick={() => { onDraft(chat.only(p.name)); box.current?.focus(); }}>{p.name}</button>)}
+            </div>
+          </div>
+        )}
+        {!chat && <SoFar text={draft} />}
         <div className="compose-foot">
           <button className="primary" type="submit">{editing ? 'Read it again' : 'Read the message'}</button>
           <p id="compose-note" role="status" className={empty && !hasText ? 't-missing' : undefined}>
@@ -104,8 +142,8 @@ function Demo() {
         <p>This is all one bakery’s message tells you. The rest stays blurry until the client answers.</p>
         <q className="show-quote">{text}</q>
         <div className="switch" role="group" aria-label="What to draw">
-          <button aria-pressed={!answered} onClick={() => setAnswered(false)}>Their message</button>
-          <button aria-pressed={answered} onClick={() => setAnswered(true)}>After three answers</button>
+          <button aria-pressed={!answered} onClick={() => move('update', () => setAnswered(false))}>Their message</button>
+          <button aria-pressed={answered} onClick={() => move('update', () => setAnswered(true))}>After three answers</button>
         </div>
       </div>
       <Site analysis={analysis} edits={{}} />

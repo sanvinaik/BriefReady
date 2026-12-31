@@ -1,23 +1,27 @@
 import { useEffect, useRef, useState, type Dispatch } from 'react';
-import { askedFor, brief, briefText, extras, putOff, ruledOut, type BriefLine, type Edits, type Notes } from '../engine/outputs';
+import { askedFor, brief, briefText, extras, putOff, ruledOut, type BriefLine } from '../engine/outputs';
 import { pickText } from '../engine/picks';
 import type { Analysis, DecisionId } from '../engine/types';
-import type { Action } from '../session';
+import type { Action, Session } from '../session';
+import { Approve } from './Approve';
 import { CopyButton } from './CopyButton';
 
-type Props = { analysis: Analysis; edits: Edits; notes: Notes; fromClient: string[]; dispatch: Dispatch<Action> };
+type Props = { analysis: Analysis; briefId: string; session: Session; dispatch: Dispatch<Action> };
 type OnEdit = (id: DecisionId, text: string) => void;
 
-export function Brief({ analysis, edits, notes, fromClient, dispatch }: Props) {
+export function Brief({ analysis, briefId, session, dispatch }: Props) {
+  const { edits, notes, fromClient } = session;
   const onEdit: OnEdit = (id, text) => dispatch({ type: 'edit', id, text });
   const more = extras(analysis, notes);
   const out = ruledOut(analysis);
   const off = putOff(analysis);
   return (
     <>
-      <div className="bar">
+      <h1 className="print-only">Website brief</h1>
+      <div className="bar no-print">
         <CopyButton label="Copy brief" text={() => briefText(analysis, edits, false, notes, fromClient)} />
         <CopyButton label="Copy as Markdown" text={() => briefText(analysis, edits, true, notes, fromClient)} secondary />
+        <button className="quiet" onClick={() => window.print()}>Print or save as PDF</button>
       </div>
       <div className="fields">
         {brief(analysis, edits).map((line) => <Field key={line.id} line={line} onEdit={onEdit} />)}
@@ -41,6 +45,7 @@ export function Brief({ analysis, edits, notes, fromClient, dispatch }: Props) {
           ? <ul>{off.map((p) => <li key={`p${p.id}`}><p className="cap item">{pickText(p)}</p><small>{p.choice === 'no' ? 'Picked by client: No' : 'Picked by client: Later, so not in this project for now'}</small></li>)}{out.map((f) => <li key={f.id}><q>{f.evidence.quote}</q><small className="t-confirmed">The client ruled out {f.topic}{askedFor(analysis, f) && ' in an answer'}</small></li>)}</ul>
           : <p>Nothing yet. The client hasn’t clearly ruled anything out.</p>}
       </section>
+      <Approve analysis={analysis} briefId={briefId} session={session} edits={edits} notes={notes} dispatch={dispatch} />
     </>
   );
 }

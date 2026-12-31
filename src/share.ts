@@ -15,7 +15,7 @@ const MAX_TEXT = 400;
 export const MAX_TAPS = 8;
 
 /** Not security, only a way to notice a code that was cut short or mistyped. */
-function hash(s: string): string {
+export function hash(s: string): string {
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (const ch of new TextEncoder().encode(s)) {
@@ -27,9 +27,9 @@ function hash(s: string): string {
   return ((b >>> 0) * 0x100000 + (a >>> 12)).toString(36).padStart(10, '0').slice(-8);
 }
 
-const encode = (data: unknown) =>
+export const encode = (data: unknown) =>
   btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(data)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const decode = (s: string): unknown =>
+export const decode = (s: string): unknown =>
   JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
 
 /** Everything still open, in order, with one question for each undecided feature. */
